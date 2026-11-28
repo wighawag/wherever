@@ -8,7 +8,12 @@
  * Also home of "anyone waits for you", the signal the chat top bar's menu dot
  * will show (spec `chat-compact-layout`).
  */
-import {sessionLiveState, type LiveState} from './live-sessions';
+import {
+	isWaitingDismissed,
+	openQuestionsBySession,
+	sessionLiveState,
+	type LiveState,
+} from './live-sessions';
 import {
 	presenceByFile,
 	type ShipmatesPresence,
@@ -93,7 +98,7 @@ export function liveCountDots(
 export interface AnyoneWaitsForYou {
 	/** Open inbox items (the same source as the sidebar's "Needs you" badge). */
 	inbox: number;
-	/** Listed sessions whose presence is `waiting-for-human`. */
+	/** Listed sessions whose presence is `waiting-for-human`, dismissed ones left out. */
 	sessions: number;
 	/** Either count is non-zero. */
 	waiting: boolean;
@@ -103,20 +108,28 @@ export interface AnyoneWaitsForYou {
  * Does anything wait for the human: an open inbox item, or a listed session
  * waiting for them. Nothing without shipmates (`available: false`), like the
  * inbox badge. Only sessions in `listed` count, so a presence the listing
- * hides never lights the dot.
+ * hides never lights the dot, and neither does one whose "waiting for you"
+ * row the human dismissed (`isWaitingDismissed`; never one with an open
+ * question, which the inbox count lights anyway).
  */
 export function anyoneWaitsForYou(
 	shipmates: ShipmatesState,
-	listed: Iterable<{path: string}>,
+	listed: Iterable<{path: string; waitingDismissedAt?: number}>,
 ): AnyoneWaitsForYou {
 	if (!shipmates.available) return {inbox: 0, sessions: 0, waiting: false};
 	const byFile = presenceByFile(shipmates.presence);
+	const asking = openQuestionsBySession(shipmates.inbox);
 	let sessions = 0;
 	const seen = new Set<string>();
 	for (const s of listed) {
 		if (seen.has(s.path)) continue;
 		seen.add(s.path);
-		if (byFile.get(s.path)?.state === 'waiting-for-human') sessions++;
+		const p = byFile.get(s.path);
+		if (
+			p?.state === 'waiting-for-human' &&
+			!isWaitingDismissed(s, p, !!shipmates.inboxError || asking.has(s.path))
+		)
+			sessions++;
 	}
 	const inbox = shipmates.inbox.length;
 	return {inbox, sessions, waiting: inbox > 0 || sessions > 0};

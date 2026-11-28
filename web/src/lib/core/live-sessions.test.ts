@@ -6,6 +6,9 @@ import {
 	liveRowDetail,
 	liveStateCounts,
 	liveStripHeader,
+	isWaitingDismissed,
+	openQuestionsBySession,
+	askingText,
 	sessionListLabel,
 	sessionLiveState,
 	sessionMatchesFilter,
@@ -336,11 +339,11 @@ describe('liveStripHeader', () => {
 				{state: 'running'},
 				{state: 'waiting-for-session'},
 			]),
-		).toBe('Live · 4 · 1 waiting for you');
+		).toBe('Active · 4 · 1 waiting for you');
 	});
 
 	it('omits the waiting part when nobody waits for you', () => {
-		expect(liveStripHeader([{state: 'running'}])).toBe('Live · 1');
+		expect(liveStripHeader([{state: 'running'}])).toBe('Active · 1');
 	});
 });
 
@@ -448,5 +451,133 @@ describe('liveSessions and closed sessions', () => {
 			'depl',
 		);
 		expect(rows.map((r) => r.session.path)).toEqual(['/s/c.jsonl']);
+	});
+});
+
+describe('a dismissed "waiting for you" row', () => {
+	const waiting = (since: number | null) =>
+		presence({state: 'waiting-for-human', since});
+
+	it('is dismissed while the dismissal is at least as recent as the declaration', () => {
+		expect(
+			isWaitingDismissed(session({waitingDismissedAt: 100}), waiting(100)),
+		).toBe(true);
+		expect(
+			isWaitingDismissed(session({waitingDismissedAt: 100}), waiting(50)),
+		).toBe(true);
+		// Unknown `since` (an older server, or a reload without settledAt) counts as old.
+		expect(
+			isWaitingDismissed(session({waitingDismissedAt: 100}), waiting(null)),
+		).toBe(true);
+	});
+
+	it('comes back once the session declares waiting again', () => {
+		expect(
+			isWaitingDismissed(session({waitingDismissedAt: 100}), waiting(101)),
+		).toBe(false);
+	});
+
+	it('only applies to waiting for the human, and only once dismissed', () => {
+		expect(isWaitingDismissed(session(), waiting(1))).toBe(false);
+		expect(
+			isWaitingDismissed(
+				session({waitingDismissedAt: 100}),
+				presence({state: 'running', since: 1}),
+			),
+		).toBe(false);
+		expect(
+			isWaitingDismissed(session({waitingDismissedAt: 100}), undefined),
+		).toBe(false);
+	});
+
+	it('leaves the strip, while a running or newly waiting session stays', () => {
+		const rows = liveSessions(
+			[
+				{
+					name: 'f',
+					sessions: [
+						session({path: '/seen', waitingDismissedAt: 100}),
+						session({path: '/again', waitingDismissedAt: 100}),
+						session({path: '/run', waitingDismissedAt: 100, isWorking: true}),
+					],
+				},
+			],
+			presenceByFile([
+				presence({sessionFile: '/seen', state: 'waiting-for-human', since: 90}),
+				presence({
+					sessionFile: '/again',
+					state: 'waiting-for-human',
+					since: 200,
+				}),
+				presence({sessionFile: '/run', state: 'running', since: 90}),
+			]),
+			'',
+		);
+		expect(rows.map((r) => [r.session.path, r.state])).toEqual([
+			['/again', 'waiting-for-human'],
+			['/run', 'running'],
+		]);
+	});
+});
+
+describe('a waiting-for-you row with an open question', () => {
+	it('groups open questions by session, newest first', () => {
+		const q = openQuestionsBySession([
+			{sessionFile: '/a', question: 'old?', createdAt: 1},
+			{sessionFile: '/b', question: 'other?', createdAt: 2},
+			{sessionFile: '/a', question: 'new?', createdAt: 3},
+		]);
+		expect(q.get('/a')).toEqual(['new?', 'old?']);
+		expect(q.get('/b')).toEqual(['other?']);
+	});
+
+	it('shows the newest question, and how many more', () => {
+		expect(askingText([])).toBeNull();
+		expect(askingText(undefined)).toBeNull();
+		expect(askingText(['Push  to\nmain?'])).toBe('asks: Push to main?');
+		expect(askingText(['Push?', 'Tag?', 'Publish?'])).toBe(
+			'asks: Push? (+2 more)',
+		);
+		expect(
+			liveRowDetail(
+				{folderName: 'f', waitingOn: null, questions: ['Push?']},
+				'status line',
+				undefined,
+			),
+		).toBe('f · asks: Push?');
+	});
+
+	it('is never dismissed, so it stays in the strip with its questions', () => {
+		expect(
+			isWaitingDismissed(
+				session({waitingDismissedAt: 100}),
+				presence({state: 'waiting-for-human', since: 50}),
+				true,
+			),
+		).toBe(false);
+		const rows = liveSessions(
+			[
+				{
+					name: 'f',
+					sessions: [
+						session({path: '/asks', waitingDismissedAt: 100}),
+						session({path: '/runs', isWorking: true}),
+					],
+				},
+			],
+			presenceByFile([
+				presence({sessionFile: '/asks', state: 'waiting-for-human', since: 50}),
+			]),
+			'',
+			// A question from a running session is not shown on its row.
+			new Map([
+				['/asks', ['Push?']],
+				['/runs', ['Later?']],
+			]),
+		);
+		expect(rows.map((r) => [r.session.path, r.questions])).toEqual([
+			['/asks', ['Push?']],
+			['/runs', []],
+		]);
 	});
 });

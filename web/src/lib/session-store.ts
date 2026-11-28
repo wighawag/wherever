@@ -55,6 +55,9 @@ export interface SessionInfo {
 	// replied, dismissed (dismissYourTurn), closed or deleted it since
 	// (core/your-turn.ts, server/src/session-your-turn.ts). Server-side.
 	yourTurn?: {at: number; preview: string};
+	// When the human last dismissed its "waiting for you" row in the Active strip
+	// (dismissWaiting; view only, server/src/session-waiting-dismissed.ts).
+	waitingDismissedAt?: number;
 	// 'agent' when another session spawned it or a scheduled job created it, and
 	// the human has not sent it a message yet (core/started-by.ts). Server-side.
 	startedBy?: 'agent';
@@ -341,6 +344,82 @@ export async function dismissYourTurn(sessionFile: string): Promise<void> {
 			}));
 		}
 		console.error('Failed to dismiss your turn:', err);
+		throw err;
+	}
+}
+
+/**
+ * Dismiss a session's "waiting for you" row in the Active strip (POST
+ * /sessions/waiting-dismiss), the ✕ on the row. View only: shipmates'
+ * declaration stays, and the row comes back once the session declares waiting
+ * again (`isWaitingDismissed`). Optimistic: the row goes at once and comes
+ * back if the server refuses. The optimistic value is "forever"
+ * (`MAX_SAFE_INTEGER`), not this device's clock, which may run behind the
+ * server's `since`; the server's own time then replaces it.
+ */
+export async function dismissWaiting(sessionFile: string): Promise<void> {
+	const taken = new Map<typeof sessionFolders, number | undefined>();
+	const now = Number.MAX_SAFE_INTEGER;
+	const setDismissed = (
+		store: typeof sessionFolders,
+		value: (current: number | undefined) => number | undefined,
+	) =>
+		store.update((s) => ({
+			...s,
+			folders: s.folders.map((f) => ({
+				...f,
+				sessions: f.sessions.map((x) =>
+					x.path === sessionFile
+						? {...x, waitingDismissedAt: value(x.waitingDismissedAt)}
+						: x,
+				),
+			})),
+		}));
+	for (const store of [sessionFolders, readOnlySessionFolders]) {
+		store.update((s) => ({
+			...s,
+			folders: s.folders.map((f) =>
+				f.sessions.some((x) => x.path === sessionFile)
+					? {
+							...f,
+							sessions: f.sessions.map((x) => {
+								if (x.path !== sessionFile) return x;
+								taken.set(store, x.waitingDismissedAt);
+								return {...x, waitingDismissedAt: now};
+							}),
+						}
+					: f,
+			),
+		}));
+	}
+	try {
+		const baseUrl = getBaseUrl();
+		const token = getToken();
+		const url = `${baseUrl}/sessions/waiting-dismiss${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+		const res = await fetch(url, {
+			method: 'POST',
+			headers: {'Content-Type': 'application/json'},
+			body: JSON.stringify({sessionFile}),
+		});
+		if (!res.ok) {
+			const errData = await res.json().catch(() => ({}));
+			throw new Error(
+				errData.error || `Dismiss failed with status ${res.status}`,
+			);
+		}
+		const data = await res.json().catch(() => ({}));
+		if (typeof data.waitingDismissedAt === 'number') {
+			// The server's time, unless a relist already brought something else.
+			for (const store of taken.keys())
+				setDismissed(store, (cur) =>
+					cur === now ? data.waitingDismissedAt : cur,
+				);
+		}
+	} catch (err) {
+		// Only undo our own optimistic value: a relist that landed meanwhile wins.
+		for (const [store, prev] of taken)
+			setDismissed(store, (cur) => (cur === now ? prev : cur));
+		console.error('Failed to dismiss waiting for you:', err);
 		throw err;
 	}
 }

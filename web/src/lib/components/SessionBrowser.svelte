@@ -33,7 +33,7 @@
 	import MenuItem from './menu/MenuItem.svelte';
 	import MenuSeparator from './menu/MenuSeparator.svelte';
 	// The Live strip's rows (unit-tested in core). Closed-agnostic on purpose.
-	import {liveSessions} from '$lib/core/live-sessions';
+	import {liveSessions, openQuestionsBySession} from '$lib/core/live-sessions';
 	import LiveStrip from './LiveStrip.svelte';
 	import SessionRow from './SessionRow.svelte';
 	import StateDot from './StateDot.svelte';
@@ -305,12 +305,30 @@
 	// The Live strip (main list only): live sessions across folders, same filter.
 	// The human list also shows an agent session that waits for the human, so
 	// nothing waiting hides behind the 🤖 tab; it does not show agents at work.
+	// Open human_ask questions by session: such a row shows what it asks and
+	// cannot be dismissed (only an answer ends that wait).
+	// A failed inbox read (`inboxError`) arrives with an empty inbox: then no
+	// dismissal applies, since an open question could not be seen.
+	let openQuestions = $derived(openQuestionsBySession($shipmatesStore.inbox));
+	let inboxUnknown = $derived(!!$shipmatesStore.inboxError);
 	let liveRows = $derived(
 		readOnly
 			? []
 			: agents
-				? liveSessions(folders, presence, searchQuery)
-				: liveSessions(allFolders, presence, searchQuery).filter(
+				? liveSessions(
+						folders,
+						presence,
+						searchQuery,
+						openQuestions,
+						inboxUnknown,
+					)
+				: liveSessions(
+						allFolders,
+						presence,
+						searchQuery,
+						openQuestions,
+						inboxUnknown,
+					).filter(
 						(r) =>
 							!isAgentSession(r.session) || r.state === 'waiting-for-human',
 					),
@@ -796,7 +814,7 @@
 					checked={onlyStarred}
 					keepOpen
 					onselect={toggleOnlyStarred}
-					title="List only starred sessions (the Live strip is not filtered)"
+					title="List only starred sessions (the Active strip is not filtered)"
 					>Only starred</MenuItem
 				>
 				<MenuSeparator />

@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The Live strip (spec `session-list-live-strip`): the sessions live right now,
+	// The Active strip (spec `session-list-live-strip`; "Live" in the code): the sessions live right now,
 	// across folders, pinned above the folder list of the main session list. A
 	// view, not a move: the same sessions stay in their folders. Rows come from
 	// `liveSessions` (core/live-sessions.ts); opening and naming are the browser's.
@@ -16,7 +16,7 @@
 	import {liveCountDots, stateDotLabel} from '$lib/core/state-dot';
 	import StateDot from './StateDot.svelte';
 	import type {ShipmatesPresence} from '$lib/core/shipmates';
-	import type {SessionInfo} from '$lib/session-store';
+	import {dismissWaiting, type SessionInfo} from '$lib/session-store';
 
 	let {
 		rows,
@@ -68,7 +68,7 @@
 
 {#if rows.length}
 	<div class="border-b border-brand-border/50 px-2 py-0.5">
-		<!-- One ~30px line, expanded or collapsed: LIVE, then the count dots of
+		<!-- One ~30px line, expanded or collapsed: ACTIVE, then the count dots of
 		     the states present, so "waiting for you" is never hidden. -->
 		<button
 			type="button"
@@ -79,7 +79,7 @@
 			class="flex min-h-[26px] w-full items-center gap-1.5 rounded px-1 text-left text-[10px] font-semibold tracking-wide text-brand-text-muted uppercase hover:text-brand-text"
 		>
 			<span class="transition-transform {collapsed ? '' : 'rotate-90'}">▶</span>
-			<span>Live</span>
+			<span>Active</span>
 			<span
 				class="ml-auto flex items-center gap-2 font-normal tracking-normal normal-case"
 			>
@@ -102,22 +102,8 @@
 						: undefined}
 					{@const detail = liveRowDetail(row, status, owner)}
 					{@const isCurrent = currentSession === row.session.path}
-					<a
-						href="#{encodeURIComponent(row.session.id)}"
-						onclick={(e) => {
-							if (
-								e.button === 0 &&
-								!e.ctrlKey &&
-								!e.metaKey &&
-								!e.altKey &&
-								!e.shiftKey
-							) {
-								e.preventDefault();
-								onOpen(row.session.path);
-							}
-						}}
-						title="{row.label}: {detail}"
-						class="flex min-w-0 items-center gap-2 rounded px-1.5 py-1 text-brand-text no-underline transition-colors {row.state ===
+					<div
+						class="flex min-w-0 items-center rounded transition-colors {row.state ===
 						'waiting-for-human'
 							? isCurrent
 								? 'bg-amber-400/20 hover:bg-amber-400/25'
@@ -126,19 +112,52 @@
 								? 'bg-brand-surface-3'
 								: 'hover:bg-brand-surface-3/30'}"
 					>
-						<StateDot dot={row.state} />
-						<span class="flex min-w-0 flex-1 flex-col leading-tight">
-							<span class="truncate text-[11px]">{row.label}</span>
-							<span class="truncate text-[10px] text-brand-text-muted"
-								>{detail}</span
-							>
-						</span>
-						<span
-							class="shrink-0 rounded border px-1 text-[10px] {BADGE_CLASS[
-								row.state
-							]}">{liveBadgeText(row.state)}</span
+						<a
+							href="#{encodeURIComponent(row.session.id)}"
+							onclick={(e) => {
+								if (
+									e.button === 0 &&
+									!e.ctrlKey &&
+									!e.metaKey &&
+									!e.altKey &&
+									!e.shiftKey
+								) {
+									e.preventDefault();
+									onOpen(row.session.path);
+								}
+							}}
+							title="{row.label}: {detail}"
+							class="flex min-w-0 flex-1 items-center gap-2 px-1.5 py-1 text-brand-text no-underline"
 						>
-					</a>
+							<StateDot dot={row.state} />
+							<span class="flex min-w-0 flex-1 flex-col leading-tight">
+								<span class="truncate text-[11px]">{row.label}</span>
+								<span class="truncate text-[10px] text-brand-text-muted"
+									>{detail}</span
+								>
+							</span>
+							<span
+								class="shrink-0 rounded border px-1 text-[10px] {BADGE_CLASS[
+									row.state
+								]}">{liveBadgeText(row.state)}</span
+							>
+						</a>
+						{#if row.state === 'waiting-for-human' && row.questions.length === 0}
+							<!-- View only: hides the row (and the rail dot) until the
+							     session declares waiting again; its amber dot in its
+							     folder stays and shipmates' delivery is unchanged. A row
+							     with an open question has no ✕: only an answer ends it.
+							     A tap opens the session, where the question shows. -->
+							<button
+								type="button"
+								title="Dismiss: seen, hide it here until it asks again"
+								aria-label="Dismiss {row.label}"
+								onclick={() => dismissWaiting(row.session.path).catch(() => {})}
+								class="mr-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-[11px] text-brand-text-muted hover:bg-brand-surface-3 hover:text-brand-text"
+								>✕</button
+							>
+						{/if}
+					</div>
 				{/each}
 				{#if hidden > 0}
 					<button

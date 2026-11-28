@@ -21,6 +21,7 @@ const presence = (p: Partial<ShipmatesPresence> = {}): ShipmatesPresence => ({
 	status: null,
 	waitingOn: null,
 	waitingOnSession: null,
+	since: null,
 	...p,
 });
 
@@ -108,6 +109,7 @@ describe('shipmates on the web', () => {
 			...presence({sessionFile: '/s/old.jsonl'}),
 		} as Partial<ShipmatesPresence>;
 		delete old.waitingOnSession;
+		delete old.since;
 		const {presence: got} = parseShipmatesUpdate({
 			available: true,
 			presence: [

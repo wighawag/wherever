@@ -28,6 +28,7 @@ import { DEFAULT_GRACE_MS } from './assistant-schedule.js';
 import { createCliRequestRouter, assistantInfoChangedFrame, type AssistantInfo, type CliRequestRouter } from './cli-requests.js';
 import { readStarredSet, setSessionStarred, validateStarInput, forgetStar } from './session-stars.js';
 import { YourTurnStore, YourTurnTracker } from './session-your-turn.js';
+import { WaitingDismissedStore } from './session-waiting-dismissed.js';
 import { AdoptedStore, assistantJobsDir, isAgentStarted } from './session-started-by.js';
 import { humanInputChannel } from './shipmates-human-input.js';
 import { SessionRenamer, validateRenameInput } from './session-rename.js';
@@ -1504,6 +1505,9 @@ async function main(): Promise<void> {
   // Optionally pushed through the assistant's channels (`yourTurn.notify`, off
   // by default).
   const yourTurnStore = new YourTurnStore();
+  // A "waiting for you" row the human dismissed from the Active strip
+  // (session-waiting-dismissed.ts). View only: shipmates' declaration stays.
+  const waitingDismissedStore = new WaitingDismissedStore();
   const adoptedStore = new AdoptedStore();
   // Isolated scheduled jobs run here: their sessions are agent-started.
   const assistantJobs = assistantJobsDir(assistant.status.folder);
@@ -1561,6 +1565,7 @@ async function main(): Promise<void> {
       forgetStar(file);
       forgetClosed(file);
       yourTurn.forget(file);
+      waitingDismissedStore.forget([file]);
       adoptedStore.forget(file);
       shipmatesHost.forget(file);
     });
@@ -2120,14 +2125,25 @@ async function main(): Promise<void> {
         : listed;
       // "Your turn" marks (session-your-turn.ts) and who started each session
       // (session-started-by.ts: `startedBy: 'agent'` until the human adopts it).
+      // And when the human last dismissed its "waiting for you" row
+      // (session-waiting-dismissed.ts: `waitingDismissedAt`).
       const marks = new Map(yourTurnStore.list().map((e) => [e.sessionFile, { at: e.at, preview: e.preview }]));
+      const dismissals = new Map(waitingDismissedStore.list().map((e) => [e.sessionFile, e.at]));
       for (const f of folders) {
         // One canonical-path check per folder, not per session.
         const jobsFolder = isAgentStarted({ owner: null, cwd: f.path, jobsDir: assistantJobs });
         f.sessions = f.sessions.map((s) => {
           const mark = marks.get(s.path);
+          const dismissedAt = dismissals.get(s.path);
           const agent = (jobsFolder || !!s.ownerSessionPath) && !adoptedStore.has(s.path);
-          return mark || agent ? { ...s, ...(mark ? { yourTurn: mark } : {}), ...(agent ? { startedBy: 'agent' as const } : {}) } : s;
+          return mark || agent || dismissedAt !== undefined
+            ? {
+                ...s,
+                ...(mark ? { yourTurn: mark } : {}),
+                ...(agent ? { startedBy: 'agent' as const } : {}),
+                ...(dismissedAt !== undefined ? { waitingDismissedAt: dismissedAt } : {}),
+              }
+            : s;
         });
       }
       const active = sessionPool.getActiveSessions();
@@ -2157,6 +2173,35 @@ async function main(): Promise<void> {
       }
       if (yourTurnStore.clear([resolved])) broadcastSessionsUpdated();
       sendJSON(res, 200, { ok: true });
+      return;
+    }
+
+    // --- "Waiting for you": dismiss (the ✕ on an Active strip row) ----------
+    // View only (session-waiting-dismissed.ts): shipmates' `waiting-for-human`
+    // declaration and its delivery rule are untouched. `/sessions` reports
+    // `waitingDismissedAt`; the web hides the row until the session declares
+    // waiting again. Idempotent apart from the timestamp.
+    if (pathname === '/sessions/waiting-dismiss' && req.method === 'POST') {
+      let parsed: any;
+      try {
+        parsed = JSON.parse((await readBody(req)) || '{}');
+      } catch {
+        sendJSON(res, 400, { error: 'Invalid request' });
+        return;
+      }
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.sessionFile !== 'string' || !parsed.sessionFile || parsed.sessionFile.length > 4096) {
+        sendJSON(res, 400, { error: 'Missing sessionFile' });
+        return;
+      }
+      const resolved = path.resolve(parsed.sessionFile);
+      if (!sessionPool.isSessionFile(resolved)) {
+        sendJSON(res, 400, { error: 'Invalid session file: not a session in the sessions directory' });
+        return;
+      }
+      const at = Date.now();
+      waitingDismissedStore.dismiss(resolved, at);
+      broadcastSessionsUpdated();
+      sendJSON(res, 200, { ok: true, waitingDismissedAt: at });
       return;
     }
 
@@ -3002,6 +3047,7 @@ async function main(): Promise<void> {
         forgetStar(resolved);
         forgetClosed(resolved);
         yourTurn.forget(resolved);
+        waitingDismissedStore.forget([resolved]);
         adoptedStore.forget(resolved);
 
         // Tell all connected clients the list changed. Throttled: deleting a

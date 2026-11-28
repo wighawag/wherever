@@ -118,7 +118,7 @@ describe('ShipmatesService', () => {
     svc.start();
     await until(() => updates.length > 0);
     expect(updates.at(-1)!.presence).toEqual([
-      { sessionFile: path.resolve(file + '/../' + path.basename(file)), sessionId: null, roles: [], state: 'idle', status: null, waitingOn: null, waitingOnSession: null },
+      { sessionFile: path.resolve(file + '/../' + path.basename(file)), sessionId: null, roles: [], state: 'idle', status: null, waitingOn: null, waitingOnSession: null, since: null },
     ]);
 
     k.claimRole(file + '/../' + path.basename(file), 'tree/push');
@@ -193,6 +193,12 @@ describe('ShipmatesService', () => {
     expect(waitingOnSessionOf(ok, { ...p, state: 'running' })).toBeNull();
     expect(presenceView(p, '/s/b.jsonl')).toMatchObject({ waitingOn: 'q_1', waitingOnSession: '/s/b.jsonl' });
     expect(presenceView(p)).toMatchObject({ waitingOnSession: null });
+  });
+
+  it('presenceView carries since: shipmates\' settledAt, null when unknown', () => {
+    const p = { sessionFile: '/s/a.jsonl', sessionId: null, cwd: null, branch: null, roles: [], state: 'waiting-for-human', status: null, refs: [], waitingOn: null, wake: true, live: true, pid: 1, updatedAt: 0, settledAt: 1234 } as const;
+    expect(presenceView(p).since).toBe(1234);
+    expect(presenceView({ ...p, settledAt: null }).since).toBeNull();
   });
 
   it('a web answer is the human\'s: the asker receives it with origin human and channel web', async () => {
@@ -641,7 +647,11 @@ describe('ShipmatesService', () => {
       status: null,
       waitingOn: null,
       waitingOnSession: null,
+      // When the declaration was written (shipmates' setting `updatedAt`).
+      since: expect.any(Number),
     });
+    // A live one carries shipmates' `settledAt`: when it declared.
+    expect(snap.presence.find((p) => p.sessionFile === path.resolve(live))!.since).toEqual(expect.any(Number));
 
     // A failing settings read drops only the extra rows.
     const core = (svc as unknown as { shipmates: Record<string, unknown> }).shipmates;

@@ -207,6 +207,34 @@ describe('anyoneWaitsForYou', () => {
 		).toEqual({inbox: 0, sessions: 1, waiting: true});
 	});
 
+	it('leaves out a session whose waiting row the human dismissed, until it declares again', () => {
+		const dismissed = [{path: '/s/a.jsonl', waitingDismissedAt: 100}];
+		expect(
+			anyoneWaitsForYou(
+				state({presence: [presence({state: 'waiting-for-human', since: 90})]}),
+				dismissed,
+			),
+		).toEqual({inbox: 0, sessions: 0, waiting: false});
+		expect(
+			anyoneWaitsForYou(
+				state({presence: [presence({state: 'waiting-for-human', since: 110})]}),
+				dismissed,
+			),
+		).toEqual({inbox: 0, sessions: 1, waiting: true});
+	});
+
+	it('still counts a dismissed session that has an open question', () => {
+		expect(
+			anyoneWaitsForYou(
+				state({
+					inbox: [item({sessionFile: '/s/a.jsonl'})],
+					presence: [presence({state: 'waiting-for-human', since: 90})],
+				}),
+				[{path: '/s/a.jsonl', waitingDismissedAt: 100}],
+			),
+		).toEqual({inbox: 1, sessions: 1, waiting: true});
+	});
+
 	it('counts both', () => {
 		expect(
 			anyoneWaitsForYou(

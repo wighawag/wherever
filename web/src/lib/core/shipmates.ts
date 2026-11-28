@@ -35,6 +35,12 @@ export interface ShipmatesPresence {
 	waitingOn: string | null;
 	/** The session a `waiting-for-session` presence waits on (its listing `path`), else null; null from an older server. */
 	waitingOnSession: string | null;
+	/**
+	 * Epoch ms it last settled (became idle or waiting for the human), null when
+	 * unknown or from an older server. A dismissed "waiting for you" row comes
+	 * back once this is newer than the dismissal (`isWaitingDismissed`).
+	 */
+	since?: number | null;
 }
 
 /** A delete that took a session and everything it owns, undoable until `undoUntil` (shipmates D24). */
@@ -92,6 +98,10 @@ export function parseShipmatesUpdate(frame: unknown): ShipmatesState {
 						waitingOnSession:
 							typeof p.waitingOnSession === 'string'
 								? p.waitingOnSession
+								: null,
+						since:
+							typeof p.since === 'number' && Number.isFinite(p.since)
+								? p.since
 								: null,
 					}))
 			: [],

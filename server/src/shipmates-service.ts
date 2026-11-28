@@ -55,6 +55,15 @@ export interface ShipmatesPresenceView {
   waitingOn: string | null;
   /** The session a `waiting-for-session` presence waits on (normalized file), null when unknown or another state. */
   waitingOnSession: string | null;
+  /**
+   * Epoch ms it last settled (became idle or `waiting-for-human`: shipmates'
+   * `settledAt`), or when an unloaded session's declaration was last written.
+   * Null when unknown. For an unloaded session the setting's `updatedAt` also
+   * moves when its `wake` changes, which brings a dismissed row back early
+   * (harmless: it only re-shows the row). The web compares it with `waitingDismissedAt` so a
+   * dismissed "waiting for you" row comes back once the session declares again.
+   */
+  since: number | null;
 }
 
 /** What a dashboard gets (`shipmates_update`). `available` false = no shipmates database (or off). */
@@ -160,6 +169,7 @@ export function presenceView(p: Presence, waitingOnSession: string | null = null
     status: p.status,
     waitingOn: p.waitingOn,
     waitingOnSession,
+    since: p.settledAt ?? null,
   };
 }
 
@@ -424,6 +434,7 @@ export class ShipmatesService {
         status: null,
         waitingOn: null,
         waitingOnSession: null,
+        since: s.updatedAt ?? null,
       });
     }
     return out;
