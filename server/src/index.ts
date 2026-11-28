@@ -27,6 +27,9 @@ import { resolveTelegramToken, takeTelegramTokenEnv, type TelegramTokenEnv } fro
 import { DEFAULT_GRACE_MS } from './assistant-schedule.js';
 import { createCliRequestRouter, assistantInfoChangedFrame, type AssistantInfo, type CliRequestRouter } from './cli-requests.js';
 import { readStarredSet, setSessionStarred, validateStarInput, forgetStar } from './session-stars.js';
+import { YourTurnStore, YourTurnTracker } from './session-your-turn.js';
+import { AdoptedStore, assistantJobsDir, isAgentStarted } from './session-started-by.js';
+import { humanInputChannel } from './shipmates-human-input.js';
 import { SessionRenamer, validateRenameInput } from './session-rename.js';
 import {
   readClosedSet,
@@ -1496,6 +1499,36 @@ async function main(): Promise<void> {
   // ADR 0025): agent events through `subscribeEvents` (below, beside
   // `onEvent`), inbox items on every shipmates change. Every reopen re-lists.
   const autoReopen = createAutoReopen({ onReopened: () => broadcastSessionsUpdated() });
+  // "Your turn" (session-your-turn.ts): a session whose web-started run finished
+  // shows in Needs you until the human replies, dismisses, closes or deletes it.
+  // Optionally pushed through the assistant's channels (`yourTurn.notify`, off
+  // by default).
+  const yourTurnStore = new YourTurnStore();
+  const adoptedStore = new AdoptedStore();
+  // Isolated scheduled jobs run here: their sessions are agent-started.
+  const assistantJobs = assistantJobsDir(assistant.status.folder);
+  const yourTurn = new YourTurnTracker({
+    store: yourTurnStore,
+    onChange: () => broadcastSessionsUpdated(),
+    onMarked: (file, entry) => {
+      if (getWhereverConfig().yourTurn?.notify !== true || !channelDispatcher) return;
+      const tracked = sessionPool.getSession(file);
+      const folder = tracked ? path.basename(tracked.cwd) || tracked.cwd : 'a session';
+      void channelDispatcher
+        .notify({
+          title: `Your turn: ${folder}`,
+          body: entry.preview || 'The session finished its turn.',
+          source: folder,
+          navigate: tracked?.sessionId ?? '',
+        })
+        .then(
+          (out) => {
+            if (!out.ok) console.warn(`[wherever] your turn: notification not delivered: ${out.error}`);
+          },
+          (err) => console.error('[wherever] your turn: notification failed:', err),
+        );
+    },
+  });
   const shipmates = new ShipmatesService({
     enabled: shipmatesEnabled,
     onShipmatesChange: () => {
@@ -1527,6 +1560,8 @@ async function main(): Promise<void> {
       if (sessionPool.isSessionFile(file) && fs.existsSync(file)) fs.unlinkSync(file);
       forgetStar(file);
       forgetClosed(file);
+      yourTurn.forget(file);
+      adoptedStore.forget(file);
       shipmatesHost.forget(file);
     });
     if (n) {
@@ -2007,6 +2042,16 @@ async function main(): Promise<void> {
   // Not from `broadcastAgentEvent`: pi's subscribe callback calls it without a
   // try/catch, while `subscribeEvents` isolates a failing listener.
   sessionPool.subscribeEvents((file, event) => autoReopen.onEvent(file, event));
+  sessionPool.subscribeEvents((file, event, destination) => yourTurn.onEvent(file, event, destination));
+  // Who started a session (session-started-by.ts): a human message into an
+  // agent-started session adopts it, moving it from the 🤖 tab to the main list.
+  sessionPool.subscribeEvents((file, event, destination) => {
+    if (event.type !== 'message_end' || (event as any).message?.role !== 'user') return;
+    if (humanInputChannel(destination) === null || adoptedStore.has(file)) return;
+    const owner = shipmates.available ? shipmates.ownerOf(file) : null;
+    if (!isAgentStarted({ owner, cwd: sessionPool.getSession(file)?.cwd, jobsDir: assistantJobs })) return;
+    if (adoptedStore.adopt(file)) broadcastSessionsUpdated();
+  });
 
   // DELETE is used only by Web Push's `/push/subscription`, so it is advertised
   // only while those routes exist: with the assistant off (or Web Push disabled)
@@ -2073,8 +2118,45 @@ async function main(): Promise<void> {
             }))
             .filter((f) => f.sessions.length > 0 || listed.find((l) => l.path === f.path)?.sessions.length === 0)
         : listed;
+      // "Your turn" marks (session-your-turn.ts) and who started each session
+      // (session-started-by.ts: `startedBy: 'agent'` until the human adopts it).
+      const marks = new Map(yourTurnStore.list().map((e) => [e.sessionFile, { at: e.at, preview: e.preview }]));
+      for (const f of folders) {
+        // One canonical-path check per folder, not per session.
+        const jobsFolder = isAgentStarted({ owner: null, cwd: f.path, jobsDir: assistantJobs });
+        f.sessions = f.sessions.map((s) => {
+          const mark = marks.get(s.path);
+          const agent = (jobsFolder || !!s.ownerSessionPath) && !adoptedStore.has(s.path);
+          return mark || agent ? { ...s, ...(mark ? { yourTurn: mark } : {}), ...(agent ? { startedBy: 'agent' as const } : {}) } : s;
+        });
+      }
       const active = sessionPool.getActiveSessions();
       sendJSON(res, 200, { folders, activeSessions: active });
+      return;
+    }
+
+    // --- "Your turn": dismiss (the ✕ in Needs you) ---------------------------
+    // `/sessions` reports `yourTurn: {at, preview}` on a session whose web-started
+    // run finished (session-your-turn.ts); this clears it. Idempotent.
+    if (pathname === '/sessions/your-turn' && req.method === 'POST') {
+      let parsed: any;
+      try {
+        parsed = JSON.parse((await readBody(req)) || '{}');
+      } catch {
+        sendJSON(res, 400, { error: 'Invalid request' });
+        return;
+      }
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.sessionFile !== 'string' || !parsed.sessionFile || parsed.sessionFile.length > 4096) {
+        sendJSON(res, 400, { error: 'Missing sessionFile' });
+        return;
+      }
+      const resolved = path.resolve(parsed.sessionFile);
+      if (!sessionPool.isSessionFile(resolved)) {
+        sendJSON(res, 400, { error: 'Invalid session file: not a session in the sessions directory' });
+        return;
+      }
+      if (yourTurnStore.clear([resolved])) broadcastSessionsUpdated();
+      sendJSON(res, 200, { ok: true });
       return;
     }
 
@@ -2251,6 +2333,8 @@ async function main(): Promise<void> {
         const starred = readStarredSet();
         const files = many ?? (parsed.cascade ? [resolved, ...cascadeMembers(resolved)] : [resolved]);
         const result = closeSessions(files, { unstarred: (f) => starred.has(f) });
+        // Closing a session is done with it: its "your turn" goes too.
+        yourTurnStore.clear(result.sessions);
         // Only the sessions this close took: an already closed one keeps its state.
         for (const f of result.sessions) {
           if (!starred.has(f)) continue;
@@ -2917,6 +3001,8 @@ async function main(): Promise<void> {
         // A deleted session's star and close flag would otherwise linger forever.
         forgetStar(resolved);
         forgetClosed(resolved);
+        yourTurn.forget(resolved);
+        adoptedStore.forget(resolved);
 
         // Tell all connected clients the list changed. Throttled: deleting a
         // whole folder fires one DELETE per session in parallel, and each one

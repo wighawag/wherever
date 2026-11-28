@@ -24,11 +24,13 @@
 	let text = $derived(label ?? stateDotLabel(dot));
 
 	// Amber (with a halo) is reserved for "waiting for you"; running is blue
-	// and pulses; closed is a hollow ring (the row itself is dimmed).
+	// and pulses; closed is a hollow ring (the row itself is dimmed). Your turn
+	// is a plain yellow dot: it matters, but less than a session waiting on you.
 	const CLASS: Record<DotState, string> = {
 		'waiting-for-human': 'bg-amber-400 ring-[3px] ring-amber-400/30',
 		'waiting-for-session': 'bg-brand-purple',
 		running: 'animate-pulse bg-brand-blue ring-[3px] ring-brand-blue/25',
+		'your-turn': 'bg-yellow-300',
 		idle: 'bg-emerald-500',
 		'not-loaded': 'bg-brand-text-muted/40',
 		closed: 'border-[1.5px] border-brand-text-muted/70 bg-transparent',

@@ -18,20 +18,29 @@ import {
 /**
  * What a session's dot shows. The three live states are `sessionLiveState`'s;
  * `idle` is a loaded (resident) session that is not live (green, the old
- * "active" dot); `not-loaded` is grey; `closed` is a hollow ring.
+ * "active" dot); `not-loaded` is grey; `closed` is a hollow ring; `your-turn`
+ * (yellow, quieter than amber) is a session whose web-started run finished and
+ * that the human has not replied to or dismissed yet (core/your-turn.ts).
  */
-export type DotState = LiveState | 'idle' | 'not-loaded' | 'closed';
+export type DotState =
+	| LiveState
+	| 'your-turn'
+	| 'idle'
+	| 'not-loaded'
+	| 'closed';
 
 /** The fields of a listed session (`SessionInfo`) the dot reads. */
 export interface SessionDotLike {
 	isWorking?: boolean;
 	isActive?: boolean;
+	/** Set while it is "your turn" (`/sessions`' `yourTurn`). */
+	yourTurn?: unknown;
 }
 
 /**
  * A session's dot. Precedence, first match wins: a live state (from
- * `sessionLiveState`, the single source of live state); closed; loaded but
- * idle; not loaded. Live beats closed because a closed session reopens on
+ * `sessionLiveState`, the single source of live state); your turn; closed;
+ * loaded but idle; not loaded. Live beats closed because a closed session reopens on
  * activity (ADR 0025), so a live closed session shows its live colour.
  */
 export function sessionDotState(
@@ -41,6 +50,7 @@ export function sessionDotState(
 ): DotState {
 	const live = sessionLiveState(session, presence);
 	if (live !== 'idle') return live;
+	if (session.yourTurn && !closed) return 'your-turn';
 	if (closed) return 'closed';
 	return session.isActive ? 'idle' : 'not-loaded';
 }
@@ -49,6 +59,7 @@ const DOT_LABEL: Record<DotState, string> = {
 	'waiting-for-human': 'waiting for you',
 	'waiting-for-session': 'waiting on another session',
 	running: 'running',
+	'your-turn': 'finished, your turn',
 	idle: 'loaded, idle',
 	'not-loaded': 'not loaded',
 	closed: 'closed',

@@ -77,6 +77,19 @@ export interface FolderSessionInfo {
    * `/sessions` always returns closed sessions; the client hides them.
    */
   closed?: boolean;
+  /**
+   * Set when a run the human started on the web finished and they have not
+   * replied, dismissed, closed or deleted it since ("your turn", see
+   * server/src/session-your-turn.ts): when it finished and the end of its last
+   * reply. Set by the `/sessions` handler.
+   */
+  yourTurn?: { at: number; preview: string };
+  /**
+   * `'agent'` when an agent started this session (shipmates spawned it, or it
+   * runs an isolated scheduled job) and the human has not adopted it by sending
+   * it a message; absent for the human's own (server/src/session-started-by.ts).
+   */
+  startedBy?: 'agent';
 }
 
 export interface FolderWithSessions {

@@ -1,0 +1,58 @@
+import {describe, it, expect} from 'vitest';
+import {
+	agentSessionCount,
+	foldersForAudience,
+	isAgentSession,
+} from './started-by';
+
+type S = {path: string; startedBy?: string};
+const human: S = {path: 'h'};
+const agent: S = {path: 'a', startedBy: 'agent'};
+const folders: {name: string; sessions: S[]}[] = [
+	{name: 'mixed', sessions: [human, agent]},
+	{name: 'agents-only', sessions: [agent]},
+	{name: 'humans-only', sessions: [human]},
+	{name: 'empty', sessions: []},
+];
+
+describe('foldersForAudience', () => {
+	it('the human list: human sessions, empty folders kept, agent-only folders dropped', () => {
+		expect(
+			foldersForAudience(folders, 'human').map((f) => [
+				f.name,
+				f.sessions.map((s) => s.path),
+			]),
+		).toEqual([
+			['mixed', ['h']],
+			['humans-only', ['h']],
+			['empty', []],
+		]);
+	});
+
+	it('the agent list: agent sessions only, no empty folder', () => {
+		expect(
+			foldersForAudience(folders, 'agent').map((f) => [
+				f.name,
+				f.sessions.map((s) => s.path),
+			]),
+		).toEqual([
+			['mixed', ['a']],
+			['agents-only', ['a']],
+		]);
+	});
+
+	it('keeps an untouched folder as the same object', () => {
+		expect(foldersForAudience(folders, 'human')[1]).toBe(folders[2]);
+	});
+});
+
+describe('isAgentSession / agentSessionCount', () => {
+	it('unknown is human', () => {
+		expect(isAgentSession({})).toBe(false);
+		expect(isAgentSession(agent)).toBe(true);
+		expect(agentSessionCount(folders)).toBe(2);
+		expect(
+			agentSessionCount([{sessions: [{...agent, closed: true}, agent]}]),
+		).toBe(1);
+	});
+});

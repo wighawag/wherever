@@ -12,13 +12,37 @@
 	 * tap on it (or "Read ⤢") opens the reader (ShipmatesReader.svelte), which
 	 * shows it large. A long question (core/shipmates-reader.ts) is answered
 	 * there; a short one keeps its option chips and answer field here.
+	 *
+	 * Below the questions, "Your turn" (core/your-turn.ts): sessions whose
+	 * web-started run finished and that the human has not replied to yet, with
+	 * the end of their last reply. A tap opens the session; ✕ dismisses it. It
+	 * works without shipmates (it is a wherever flag).
 	 */
-	import {shipmatesStore} from '$lib/session-store';
+	import {
+		dismissYourTurn,
+		readOnlySessionFolders,
+		sessionFolders,
+		shipmatesStore,
+	} from '$lib/session-store';
+	import {yourTurnRows} from '$lib/core/your-turn';
+	import StateDot from './StateDot.svelte';
 	import {answerShipmatesItem} from '$lib/wherever';
 	import type {ShipmatesInboxItem} from '$lib/core/shipmates';
 	import {isLongQuestion, openReader} from '$lib/core/shipmates-reader';
 
 	let {onOpened}: {onOpened?: () => void} = $props();
+
+	let yourTurn = $derived(
+		yourTurnRows([
+			...$sessionFolders.folders,
+			...$readOnlySessionFolders.folders,
+		]),
+	);
+
+	function openSession(id: string) {
+		window.location.hash = encodeURIComponent(id);
+		onOpened?.();
+	}
 
 	let drafts = $state<Record<string, string>>({});
 	let sending = $state<Record<string, boolean>>({});
@@ -52,10 +76,11 @@
 </script>
 
 <div class="flex h-full flex-col overflow-y-auto">
-	{#if $shipmatesStore.inbox.length === 0}
+	{#if $shipmatesStore.inbox.length === 0 && yourTurn.length === 0}
 		<div class="p-3 text-xs text-brand-text-muted">
 			Nothing needs you right now. Questions sessions raise with
-			<code class="text-brand-blue">human_ask</code> show up here.
+			<code class="text-brand-blue">human_ask</code>, and sessions that finished
+			a turn you started, show up here.
 		</div>
 	{:else}
 		{#each $shipmatesStore.inbox as item (item.id)}
@@ -161,5 +186,47 @@
 				{/if}
 			</div>
 		{/each}
+		{#if yourTurn.length > 0}
+			<div
+				class="px-3 pt-2 pb-1 text-[10px] font-semibold tracking-wide text-brand-text-muted uppercase"
+			>
+				Your turn
+			</div>
+			{#each yourTurn as row (row.session.path)}
+				<div
+					class="group flex items-start gap-2 border-b border-brand-border/30 px-3 py-2"
+				>
+					<button
+						type="button"
+						class="flex min-w-0 flex-1 flex-col text-left"
+						title="Open the session"
+						onclick={() => openSession(row.session.id)}
+					>
+						<span
+							class="flex items-center gap-1.5 text-[11px] text-brand-text-muted"
+						>
+							<StateDot dot="your-turn" />
+							<span class="truncate text-brand-text">{row.label}</span>
+							<span class="flex-shrink-0">· {row.folderName}</span>
+							<span class="ml-auto flex-shrink-0">{ago(row.at)}</span>
+						</span>
+						{#if row.preview}
+							<span
+								class="mt-1 line-clamp-3 text-[12px] leading-snug text-brand-text-muted"
+								>{row.preview}</span
+							>
+						{/if}
+					</button>
+					<button
+						type="button"
+						class="flex-shrink-0 rounded px-1 text-xs text-brand-text-muted hover:bg-brand-surface-3 hover:text-brand-text"
+						title="Dismiss: seen, nothing to answer"
+						aria-label="Dismiss {row.label}"
+						onclick={() => dismissYourTurn(row.session.path).catch(() => {})}
+						>✕</button
+					>
+				</div>
+			{/each}
+		{/if}
 	{/if}
 </div>

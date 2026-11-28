@@ -28,6 +28,8 @@
 		writeSidebarCollapsed,
 	} from '$lib/core/sidebar-rail';
 	import {anyoneWaitsForYou, stateDotLabel} from '$lib/core/state-dot';
+	import {yourTurnRows, yourTurnText} from '$lib/core/your-turn';
+	import {agentSessionCount} from '$lib/core/started-by';
 	import {
 		folderName,
 		openSessionTitle,
@@ -115,7 +117,10 @@
 	// The read-only page hides the create form, delete controls, and the composer.
 	// Or shipmates' attention inbox ('inbox', wherever ADR 0023), shown only while
 	// the server has shipmates.
-	let sessionView = $state<'main' | 'readonly' | 'search' | 'inbox'>('main');
+	// Or the main list's agent-started sessions ('agents', core/started-by.ts).
+	let sessionView = $state<'main' | 'agents' | 'readonly' | 'search' | 'inbox'>(
+		'main',
+	);
 	// Search mirrors the two list views rather than spanning them: it is opened
 	// from one of them and searches exactly that view's sessions, so the visibility
 	// rule a user already understands from the list also holds for search.
@@ -580,8 +585,9 @@
 	});
 	$effect(() => {
 		// The server lost shipmates (or a reconnect to one without it): leave the panel.
-		if (sessionView === 'inbox' && !$shipmatesStore.available)
-			sessionView = 'main';
+		if (sessionView === 'inbox' && !needsYouAvailable) sessionView = 'main';
+		// The last agent session was adopted, closed or deleted: back to the list.
+		if (sessionView === 'agents' && agentCount === 0) sessionView = 'main';
 	});
 	// The rail's amber dot: an open inbox item, or a listed session (main or
 	// read-only list) waiting for the human (core/state-dot.ts).
@@ -593,7 +599,36 @@
 			),
 		),
 	);
-	let waitsForYouTitle = $derived(waitsForYouText(waitsForYou));
+	// "Your turn" (core/your-turn.ts): sessions whose web-started run finished.
+	// Quieter than waiting-for-you: a yellow dot and badge, only when nothing
+	// amber is showing. It needs no shipmates, so Needs you shows for it too.
+	let yourTurnCount = $derived(
+		yourTurnRows([
+			...$sessionFolders.folders,
+			...$readOnlySessionFolders.folders,
+		]).length,
+	);
+	// The 🤖 tab (core/started-by.ts) shows while an agent-started session is listed.
+	let agentCount = $derived(agentSessionCount($sessionFolders.folders));
+	let needsYouAvailable = $derived(
+		$shipmatesStore.available || yourTurnCount > 0,
+	);
+	let needsYouTitle = $derived.by(() => {
+		const parts = [
+			shipmatesBadge
+				? `${shipmatesBadge.count} question${shipmatesBadge.count === 1 ? '' : 's'} your sessions asked you`
+				: '',
+			yourTurnText(yourTurnCount),
+		].filter(Boolean);
+		return parts.length
+			? `Needs you: ${parts.join(', ')}`
+			: 'Needs you: questions your sessions asked you, and turns that finished';
+	});
+	let waitsForYouTitle = $derived(
+		[waitsForYouText(waitsForYou), yourTurnText(yourTurnCount)]
+			.filter(Boolean)
+			.join(', '),
+	);
 	// The top bar's title: the open session's listing label, else its folder.
 	let currentTitle = $derived(
 		openSessionTitle({listed: currentListed, cwd: sessionInfo.cwd}),
@@ -844,6 +879,13 @@
 						title="Waiting for you: {waitsForYouTitle}"
 						aria-label="Waiting for you: {waitsForYouTitle}"
 					></span>
+				{:else if yourTurnCount > 0}
+					<span
+						class="my-1 h-2 w-2 rounded-full bg-yellow-300"
+						role="img"
+						title="Your turn: {waitsForYouTitle}"
+						aria-label="Your turn: {waitsForYouTitle}"
+					></span>
 				{/if}
 				{#if assistantActive}
 					<!-- An action, not a tab: apart from the tabs below the divider. -->
@@ -854,13 +896,11 @@
 					</div>
 					<div class="my-1 h-px w-6 bg-brand-border" aria-hidden="true"></div>
 				{/if}
-				{#if $shipmatesStore.available}
+				{#if needsYouAvailable}
 					<div class="flex h-9 w-10">
 						<SidebarTab
 							label="Needs you"
-							title={shipmatesBadge
-								? `Needs you: ${shipmatesBadge.count} question${shipmatesBadge.count === 1 ? '' : 's'} your sessions asked you`
-								: 'Needs you: questions your sessions asked you (shipmates)'}
+							title={needsYouTitle}
 							active={currentTab === 'inbox'}
 							onclick={() => onRailTab('inbox')}
 						>
@@ -873,8 +913,25 @@
 											: 'bg-brand-surface-3 text-brand-text'}"
 										>{shipmatesBadge.count}</span
 									>
+								{:else if yourTurnCount > 0}
+									<span
+										class="rounded-full bg-yellow-300/80 px-1.5 text-[10px] leading-4 font-semibold text-black"
+										>{yourTurnCount}</span
+									>
 								{/if}
 							{/snippet}
+						</SidebarTab>
+					</div>
+				{/if}
+				{#if agentCount > 0}
+					<div class="flex h-9 w-10">
+						<SidebarTab
+							label="Agent sessions"
+							title="Agent sessions: {agentCount} started by other sessions or scheduled jobs"
+							active={currentTab === 'agents'}
+							onclick={() => onRailTab('agents')}
+						>
+							{#snippet icon()}<span aria-hidden="true">🤖</span>{/snippet}
 						</SidebarTab>
 					</div>
 				{/if}
@@ -1131,12 +1188,10 @@
 					class="flex items-center gap-1 border-b border-brand-border/50 px-2 py-1"
 					aria-label="Sidebar navigation"
 				>
-					{#if $shipmatesStore.available}
+					{#if needsYouAvailable}
 						<SidebarTab
 							label="Needs you"
-							title={shipmatesBadge
-								? `Needs you: ${shipmatesBadge.count} question${shipmatesBadge.count === 1 ? '' : 's'} your sessions asked you`
-								: 'Needs you: questions your sessions asked you (shipmates)'}
+							title={needsYouTitle}
 							active={currentTab === 'inbox'}
 							onclick={() => onTab('inbox')}
 						>
@@ -1149,8 +1204,23 @@
 											: 'bg-brand-surface-3 text-brand-text'}"
 										>{shipmatesBadge.count}</span
 									>
+								{:else if yourTurnCount > 0}
+									<span
+										class="rounded-full bg-yellow-300/80 px-1.5 text-[10px] leading-4 font-semibold text-black"
+										>{yourTurnCount}</span
+									>
 								{/if}
 							{/snippet}
+						</SidebarTab>
+					{/if}
+					{#if agentCount > 0}
+						<SidebarTab
+							label="Agent sessions"
+							title="Agent sessions: {agentCount} started by other sessions or scheduled jobs"
+							active={currentTab === 'agents'}
+							onclick={() => onTab('agents')}
+						>
+							{#snippet icon()}<span aria-hidden="true">🤖</span>{/snippet}
 						</SidebarTab>
 					{/if}
 					<SidebarTab
@@ -1204,6 +1274,8 @@
 								onSearchAll={(q) => openSearch(true, q)}
 							/>
 						</div>
+					{:else if sessionView === 'agents'}
+						<SessionBrowser agents onSearchAll={(q) => openSearch(false, q)} />
 					{:else}
 						<SessionBrowser onSearchAll={(q) => openSearch(false, q)} />
 					{/if}
@@ -1228,11 +1300,11 @@
 			<button
 				onclick={() => (sidebarOpen = !sidebarOpen)}
 				class="relative flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-brand-border text-lg text-brand-text-muted hover:text-brand-text md:hidden"
-				title={waitsForYou.waiting
-					? `Sessions. Waiting for you: ${waitsForYouTitle}`
+				title={waitsForYouTitle
+					? `Sessions. For you: ${waitsForYouTitle}`
 					: 'Sessions'}
-				aria-label={waitsForYou.waiting
-					? `Open sessions. Waiting for you: ${waitsForYouTitle}`
+				aria-label={waitsForYouTitle
+					? `Open sessions. For you: ${waitsForYouTitle}`
 					: 'Open sessions'}
 			>
 				☰
@@ -1241,6 +1313,12 @@
 					     whose presence is waiting-for-human (core/state-dot.ts). -->
 					<span
 						class="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-brand-surface"
+						aria-hidden="true"
+					></span>
+				{:else if yourTurnCount > 0}
+					<!-- Only a finished turn: the quieter yellow (core/your-turn.ts). -->
+					<span
+						class="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-yellow-300 ring-2 ring-brand-surface"
 						aria-hidden="true"
 					></span>
 				{/if}

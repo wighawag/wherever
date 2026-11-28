@@ -28,11 +28,13 @@ import { timezoneLine } from '../src/assistant-tool-text.ts';
  */
 
 const REAL_WHEREVER_DIR = path.join(os.homedir(), '.wherever');
-function snapshotDir(dir: string): string {
+/** `skip`: top-level files another feature legitimately writes (not the assistant's). */
+function snapshotDir(dir: string, skip: readonly string[] = []): string {
   if (!fs.existsSync(dir)) return 'ABSENT';
   const entries: string[] = [];
   const walk = (d: string, prefix: string) => {
     for (const name of fs.readdirSync(d).sort()) {
+      if (!prefix && skip.includes(name)) continue;
       const full = path.join(d, name);
       const st = fs.lstatSync(full);
       if (st.isDirectory()) {
@@ -48,6 +50,8 @@ function snapshotDir(dir: string): string {
   return entries.join('\n');
 }
 const realBefore = snapshotDir(REAL_WHEREVER_DIR);
+// A finished web turn is marked "your turn" (session-your-turn.ts) whether or not the assistant is on.
+const NOT_THE_ASSISTANTS = ['your-turn-sessions.json'];
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -128,7 +132,7 @@ describe('assistant tools (real server)', () => {
     const root = tmp();
     const { stateDir } = dirsFor(root, 'off');
     fs.writeFileSync(path.join(stateDir, 'keep.txt'), 'pre-existing');
-    const before = snapshotDir(stateDir);
+    const before = snapshotDir(stateDir, NOT_THE_ASSISTANTS);
     const h = await boot(root, 'off', {});
     const c = await client(h);
     c.send({ type: 'client_timezone', timezone: 'Pacific/Auckland' });
@@ -141,7 +145,7 @@ describe('assistant tools (real server)', () => {
     const status = await assistantStatus(h.port);
     expect(status).toEqual({ configured: false, folder: null, active: false, lock: null });
     await h.stop();
-    expect(snapshotDir(stateDir)).toBe(before);
+    expect(snapshotDir(stateDir, NOT_THE_ASSISTANTS)).toBe(before);
   }, 90_000);
 
   it('active: any session schedules for the assistant; the timezone follows the web and the tool, is pushed, and reaches the next assistant turn', async () => {

@@ -526,6 +526,10 @@ At start the server logs which file it reads and whether it was found, e.g. `[wh
 - **`publicUrl`** (string, optional):
   The URL you reach this server at (e.g. behind a reverse proxy or on your tailnet), used for the session links the assistant's channels send out.
 
+- **`yourTurn`** (object, optional):
+  A session whose turn you started from the web lists itself under "Your turn" in 🙋 Needs you once it finishes, until you reply, dismiss it (✕), close it or delete it.
+  - `notify` (boolean, Default: `false`): also send a notification through the assistant's channels (Web Push, Telegram) when such a turn finishes. Needs the assistant to be on.
+
 - **`shipmates`** (object, optional):
   - `enabled` (boolean, Default: `true`): show [shipmates](#-shipmates-optional-sessions-that-work-together) presence, inbox and spawned sessions. Even when enabled nothing happens until shipmates' own database exists (created by `@shipmates/pi` or the shipmates CLI); wherever never creates it.
 

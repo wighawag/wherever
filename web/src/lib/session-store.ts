@@ -51,6 +51,13 @@ export interface SessionInfo {
 	// The session that spawned this one through shipmates (`session_spawn`), when
 	// the server has shipmates. Owner and child may be in different folders.
 	ownerSessionPath?: string;
+	// "Your turn": a run the human started on the web finished and they have not
+	// replied, dismissed (dismissYourTurn), closed or deleted it since
+	// (core/your-turn.ts, server/src/session-your-turn.ts). Server-side.
+	yourTurn?: {at: number; preview: string};
+	// 'agent' when another session spawned it or a scheduled job created it, and
+	// the human has not sent it a message yet (core/started-by.ts). Server-side.
+	startedBy?: 'agent';
 }
 
 export interface FolderWithSessions {
@@ -280,6 +287,62 @@ function patchStarred(
 		),
 	}));
 	return previous;
+}
+
+/**
+ * Dismiss a session's "your turn" (POST /sessions/your-turn), the ✕ in Needs
+ * you. Optimistic like a star: the mark goes at once and comes back if the
+ * server refuses; the server's `sessions_updated` tells every other dashboard.
+ */
+export async function dismissYourTurn(sessionFile: string): Promise<void> {
+	const taken = new Map<typeof sessionFolders, SessionInfo['yourTurn']>();
+	for (const store of [sessionFolders, readOnlySessionFolders]) {
+		store.update((s) => ({
+			...s,
+			folders: s.folders.map((f) =>
+				f.sessions.some((x) => x.path === sessionFile && x.yourTurn)
+					? {
+							...f,
+							sessions: f.sessions.map((x) => {
+								if (x.path !== sessionFile || !x.yourTurn) return x;
+								taken.set(store, x.yourTurn);
+								return {...x, yourTurn: undefined};
+							}),
+						}
+					: f,
+			),
+		}));
+	}
+	try {
+		const baseUrl = getBaseUrl();
+		const token = getToken();
+		const url = `${baseUrl}/sessions/your-turn${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+		const res = await fetch(url, {
+			method: 'POST',
+			headers: {'Content-Type': 'application/json'},
+			body: JSON.stringify({sessionFile}),
+		});
+		if (!res.ok) {
+			const errData = await res.json().catch(() => ({}));
+			throw new Error(
+				errData.error || `Dismiss failed with status ${res.status}`,
+			);
+		}
+	} catch (err) {
+		for (const [store, mark] of taken) {
+			store.update((s) => ({
+				...s,
+				folders: s.folders.map((f) => ({
+					...f,
+					sessions: f.sessions.map((x) =>
+						x.path === sessionFile ? {...x, yourTurn: mark} : x,
+					),
+				})),
+			}));
+		}
+		console.error('Failed to dismiss your turn:', err);
+		throw err;
+	}
 }
 
 /**

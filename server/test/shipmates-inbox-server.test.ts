@@ -130,7 +130,7 @@ describe('shipmates inbox and presence on the web', () => {
     h.fake.queue({ kind: 'tool-call', toolName: 'session_spawn', input: { folder: laneDir, prompt: 'Build the push lane.', role: 'tree/push' } });
     web.send({ type: 'message', sessionId: owner.sessionId, message: 'spawn the push lane' });
 
-    type Listed = { path: string; ownerSessionPath?: string; name?: string };
+    type Listed = { path: string; ownerSessionPath?: string; name?: string; startedBy?: string; yourTurn?: { preview: string } };
     const list = async (): Promise<Listed[]> => {
       const r = await fetch(`http://127.0.0.1:${h.port}/sessions`);
       const data = (await r.json()) as { folders: Array<{ sessions: Listed[] }> };
@@ -146,6 +146,29 @@ describe('shipmates inbox and presence on the web', () => {
     expect(child).toBeTruthy();
     expect(child!.name).toBe('tree/push');
     expect(shipmates.ownerOf(child!.path)).toBe(owner.sessionFile);
+    // Who started it (session-started-by.ts): the child is an agent's, the owner the human's.
+    // Its first turn (the owner's spawn prompt) is not the human's, so it is not "your turn".
+    const byPath = new Map((await list()).map((s) => [s.path, s]));
+    expect(byPath.get(child!.path)?.startedBy).toBe('agent');
+    expect(byPath.get(child!.path)?.yourTurn).toBeUndefined();
+    expect(byPath.get(owner.sessionFile)?.startedBy).toBeUndefined();
+    // A message from the human adopts it: it moves to the human's list, and its
+    // finished turn is their turn.
+    for (let n = -1, quietSince = Date.now(); Date.now() - quietSince < 1500; await new Promise((r) => setTimeout(r, 100))) {
+      if (h.fake.requests().length !== n) {
+        n = h.fake.requests().length;
+        quietSince = Date.now();
+      }
+    }
+    const mark = web.messages.length;
+    web.send({ type: 'session_load', sessionFile: child!.path });
+    const ready = await web.waitFor((m) => m.type === 'session_ready' && m.sessionFile === child!.path && web.messages.indexOf(m) >= mark, 30_000);
+    h.fake.queue({ kind: 'reply', text: 'On it. Which branch?' });
+    web.send({ type: 'message', sessionId: ready.sessionId, message: 'how is the lane going?' });
+    await web.waitFor((m) => m.type === 'agent_end' && m.sessionId === ready.sessionId && web.messages.indexOf(m) >= mark, 30_000);
+    const adopted = (await list()).find((s) => s.path === child!.path);
+    expect(adopted?.startedBy).toBeUndefined();
+    expect(adopted?.yourTurn?.preview).toBe('On it. Which branch?');
 
     // Deleting the owner hides it AND its child, as one batch; the transcripts stay.
     const del = await fetch(`http://127.0.0.1:${h.port}/session/delete`, { method: 'POST', body: JSON.stringify({ sessionFile: owner.sessionFile }) });

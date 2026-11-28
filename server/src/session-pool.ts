@@ -261,6 +261,13 @@ export interface WhereverConfig {
    */
   shipmates?: { enabled?: boolean };
   /**
+   * "Your turn" (session-your-turn.ts): a session whose web-started run
+   * finished is listed in the web's Needs you. `notify: true` also pushes it
+   * through the assistant's channels (Web Push, Telegram) when the assistant is
+   * active. Default off. Read on every finished run.
+   */
+  yourTurn?: { notify?: boolean };
+  /**
    * The assistant's Web Push channel (web-push.ts, ADR 0017). Only used while the
    * assistant is ACTIVE. `enabled` defaults to true (a device still has to turn
    * push on in the settings before anything is sent); `subject` is the VAPID

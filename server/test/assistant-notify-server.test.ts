@@ -27,11 +27,13 @@ import { b64urlEncode, SUBSCRIPTIONS_FILE, VAPID_FILE } from '../src/web-push.ts
  */
 
 const REAL_WHEREVER_DIR = path.join(os.homedir(), '.wherever');
-function snapshotDir(dir: string): string {
+/** `skip`: top-level files another feature legitimately writes (not the assistant's). */
+function snapshotDir(dir: string, skip: readonly string[] = []): string {
   if (!fs.existsSync(dir)) return 'ABSENT';
   const entries: string[] = [];
   const walk = (d: string, prefix: string) => {
     for (const name of fs.readdirSync(d).sort()) {
+      if (!prefix && skip.includes(name)) continue;
       const full = path.join(d, name);
       const st = fs.lstatSync(full);
       if (st.isDirectory()) {
@@ -47,6 +49,8 @@ function snapshotDir(dir: string): string {
   return entries.join('\n');
 }
 const realBefore = snapshotDir(REAL_WHEREVER_DIR);
+// A finished web turn is marked "your turn" (session-your-turn.ts) whether or not the assistant is on.
+const NOT_THE_ASSISTANTS = ['your-turn-sessions.json'];
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -316,7 +320,7 @@ describe('assistant_notify and Web Push (real server)', () => {
     const root = tmp();
     const { stateDir } = dirsFor(root, 'off');
     fs.writeFileSync(path.join(stateDir, 'keep.txt'), 'pre-existing');
-    const before = snapshotDir(stateDir);
+    const before = snapshotDir(stateDir, NOT_THE_ASSISTANTS);
     const h = await boot(root, 'off', {});
     await expectPushRoutesUnknown(h.port);
     expect(await assistantStatus(h.port)).toEqual({ configured: false, folder: null, active: false, lock: null });
@@ -325,7 +329,7 @@ describe('assistant_notify and Web Push (real server)', () => {
     const [req] = await turn(h, c, s.sessionId, 'hello', 'hi');
     expect(toolNames(req!)).not.toContain('assistant_notify');
     await h.stop();
-    expect(snapshotDir(stateDir)).toBe(before);
+    expect(snapshotDir(stateDir, NOT_THE_ASSISTANTS)).toBe(before);
   }, 90_000);
 
   it('folder lock held by another server: no key, unknown push routes, no assistant_notify', async () => {

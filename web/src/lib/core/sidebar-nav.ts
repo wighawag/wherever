@@ -15,10 +15,10 @@ import {sessionDotState, type DotState} from './state-dot';
 import type {ShipmatesPresence} from './shipmates';
 
 /** Which list the sidebar shows (`sessionView` in `+page.svelte`). */
-export type SidebarView = 'main' | 'readonly' | 'search' | 'inbox';
+export type SidebarView = 'main' | 'agents' | 'readonly' | 'search' | 'inbox';
 
 /** The tabs that open a view. */
-export type SidebarTab = 'inbox' | 'search' | 'readonly';
+export type SidebarTab = 'inbox' | 'agents' | 'search' | 'readonly';
 
 export interface SidebarNav {
 	view: SidebarView;
@@ -62,7 +62,12 @@ export function tapTab(nav: SidebarNav, tab: SidebarTab): TabTapResult {
  */
 export function openSessionDot(input: {
 	listed:
-		| {isWorking?: boolean; isActive?: boolean; closed?: boolean}
+		| {
+				isWorking?: boolean;
+				isActive?: boolean;
+				closed?: boolean;
+				yourTurn?: unknown;
+		  }
 		| undefined;
 	streaming: boolean;
 	presence: Pick<ShipmatesPresence, 'state'> | undefined;
@@ -72,6 +77,7 @@ export function openSessionDot(input: {
 		{
 			isWorking: streaming || !!listed?.isWorking,
 			isActive: listed ? !!listed.isActive || streaming : true,
+			yourTurn: listed?.yourTurn,
 		},
 		presence,
 		!!listed?.closed,

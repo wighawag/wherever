@@ -69,6 +69,7 @@
 		type SessionListView,
 	} from '$lib/core/owner-tree';
 	import type {SessionInfo} from '$lib/session-store';
+	import {foldersForAudience, isAgentSession} from '$lib/core/started-by';
 	// shipmates presence (role, state, status line) by session file, the listing's `path`.
 	let presence = $derived(presenceByFile($shipmatesStore.presence));
 
@@ -78,10 +79,20 @@
 	// `onSearchAll` hands the typed filter text over to conversation search (which
 	// searches message CONTENT server-side, not just the names/previews in this
 	// list); the filter box itself is unchanged.
+	// `agents`: the 🤖 Agent sessions tab (core/started-by.ts): the main list's
+	// agent-started sessions, without the new-session controls. Otherwise the
+	// main list shows only the human's own sessions.
 	let {
 		readOnly = false,
+		agents = false,
 		onSearchAll,
-	}: {readOnly?: boolean; onSearchAll?: (query: string) => void} = $props();
+	}: {
+		readOnly?: boolean;
+		agents?: boolean;
+		onSearchAll?: (query: string) => void;
+	} = $props();
+	// New sessions are made in the human's main list only.
+	let canCreate = $derived(!readOnly && !agents);
 	import {
 		joinSession,
 		switchSession,
@@ -96,8 +107,15 @@
 		deleteSession,
 	} from '$lib/wherever';
 
-	let folders = $derived(
+	// Every listed folder of this page, and the ones this list shows: the main
+	// page is split by who started each session (core/started-by.ts).
+	let allFolders = $derived(
 		readOnly ? $readOnlySessionFolders.folders : $sessionFolders.folders,
+	);
+	let folders = $derived(
+		readOnly
+			? allFolders
+			: foldersForAudience(allFolders, agents ? 'agent' : 'human'),
 	);
 	let loading = $derived(
 		readOnly ? $readOnlySessionFolders.loading : $sessionFolders.loading,
@@ -176,14 +194,18 @@
 			? 'No sessions match your filter'
 			: onlyStarred
 				? 'No starred sessions'
-				: 'No sessions found',
+				: agents
+					? 'No sessions started by agents'
+					: 'No sessions found',
 	);
 	let viewOptionsActive = $derived(
 		onlyStarred || (!readOnly && showClosedSetting),
 	);
 	// shipmates ownership (`session_spawn`): every listed session by path, and the
 	// sessions each owner spawned (they may be in other folders, e.g. a worktree).
-	let allListed = $derived(folders.flatMap((f) => f.sessions));
+	// Over EVERY listed session, so an owner's chips still name the sessions it
+	// spawned when those are in the other tab.
+	let allListed = $derived(allFolders.flatMap((f) => f.sessions));
 	let byPath = $derived(new Map(allListed.map((s) => [s.path, s])));
 	let owned = $derived(ownedChildren(allListed));
 	// "By folder / By owner" (main list only, remembered on this device). The
@@ -281,8 +303,17 @@
 	});
 
 	// The Live strip (main list only): live sessions across folders, same filter.
+	// The human list also shows an agent session that waits for the human, so
+	// nothing waiting hides behind the 🤖 tab; it does not show agents at work.
 	let liveRows = $derived(
-		readOnly ? [] : liveSessions(folders, presence, searchQuery),
+		readOnly
+			? []
+			: agents
+				? liveSessions(folders, presence, searchQuery)
+				: liveSessions(allFolders, presence, searchQuery).filter(
+						(r) =>
+							!isAgentSession(r.session) || r.state === 'waiting-for-human',
+					),
 	);
 
 	$effect(() => {
@@ -381,7 +412,7 @@
 	let createFormOpen = $state(false);
 	let listEl = $state<HTMLDivElement | null>(null);
 	$effect(() => {
-		if (readOnly || !$newSessionFormRequested) return;
+		if (!canCreate || !$newSessionFormRequested) return;
 		newSessionFormRequested.set(false);
 		void openCreateForm();
 	});
@@ -773,7 +804,7 @@
 					>Refresh</MenuItem
 				>
 			</Menu>
-			{#if !readOnly}
+			{#if canCreate}
 				<button
 					type="button"
 					onclick={toggleCreateForm}
@@ -814,7 +845,7 @@
 	{/if}
 
 	<div class="flex-1 overflow-y-auto" bind:this={listEl}>
-		{#if !readOnly && createFormOpen}
+		{#if canCreate && createFormOpen}
 			<!-- The new-session form, opened by the filter row's + (or the desktop rail). -->
 			<form
 				onsubmit={(e) => {
@@ -1193,7 +1224,7 @@
 							>
 								{folder.path}
 							</div>
-							{#if !readOnly}
+							{#if canCreate}
 								<MenuItem
 									icon="+"
 									onselect={() => openNewSessionPicker(folder.path)}
