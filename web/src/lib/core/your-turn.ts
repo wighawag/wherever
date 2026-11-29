@@ -65,6 +65,26 @@ export function yourTurnRows<S extends YourTurnSessionLike>(
 	);
 }
 
+/**
+ * What the open session's "✓ Seen" bar acknowledges: `waiting` (it declared
+ * `waiting-for-human` and `canDismissWaiting` holds; amber), else `your-turn`
+ * (its run finished and it is marked "your turn"; yellow), else nothing. Never
+ * while it streams or is read-only; a closed session is never "your turn"
+ * (closing clears the mark), though a live closed one can still be waiting.
+ * The button dismisses every state that applies, so one tap clears the session.
+ */
+export function sessionAckKind(opts: {
+	session: Pick<YourTurnSessionLike, 'yourTurn' | 'closed'> | undefined;
+	canDismissWaiting: boolean;
+	streaming: boolean;
+	readOnly: boolean;
+}): 'waiting' | 'your-turn' | null {
+	if (!opts.session || opts.streaming || opts.readOnly) return null;
+	if (opts.canDismissWaiting) return 'waiting';
+	if (opts.session.yourTurn && !opts.session.closed) return 'your-turn';
+	return null;
+}
+
 /** "2 sessions finished, your turn" (tooltips); empty for none. */
 export function yourTurnText(count: number): string {
 	if (count <= 0) return '';

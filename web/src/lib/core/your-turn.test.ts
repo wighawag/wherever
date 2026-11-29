@@ -1,5 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import {
+	sessionAckKind,
 	yourTurnRows,
 	yourTurnText,
 	type YourTurnSessionLike,
@@ -11,6 +12,48 @@ const s = (p: Partial<YourTurnSessionLike> = {}): YourTurnSessionLike => ({
 	id: 'a',
 	firstMessage: 'release it',
 	...p,
+});
+
+describe('sessionAckKind (the session page "✓ Seen" bar)', () => {
+	const base = {canDismissWaiting: false, streaming: false, readOnly: false};
+	const mark = {at: 1, preview: 'done'};
+	it('shows for your turn, and waiting for you wins', () => {
+		expect(sessionAckKind({...base, session: s({yourTurn: mark})})).toBe(
+			'your-turn',
+		);
+		expect(
+			sessionAckKind({
+				...base,
+				canDismissWaiting: true,
+				session: s({yourTurn: mark}),
+			}),
+		).toBe('waiting');
+		expect(
+			sessionAckKind({...base, canDismissWaiting: true, session: s()}),
+		).toBe('waiting');
+	});
+	it('hides with nothing to acknowledge, while streaming, read-only or closed', () => {
+		expect(sessionAckKind({...base, session: s()})).toBe(null);
+		expect(sessionAckKind({...base, session: undefined})).toBe(null);
+		const marked = s({yourTurn: mark});
+		expect(sessionAckKind({...base, streaming: true, session: marked})).toBe(
+			null,
+		);
+		expect(sessionAckKind({...base, readOnly: true, session: marked})).toBe(
+			null,
+		);
+		expect(
+			sessionAckKind({...base, session: s({yourTurn: mark, closed: true})}),
+		).toBe(null);
+		// A live closed session can still be waiting for you.
+		expect(
+			sessionAckKind({
+				...base,
+				canDismissWaiting: true,
+				session: s({closed: true}),
+			}),
+		).toBe('waiting');
+	});
 });
 
 describe('yourTurnRows', () => {

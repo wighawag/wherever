@@ -28,7 +28,11 @@
 		writeSidebarCollapsed,
 	} from '$lib/core/sidebar-rail';
 	import {anyoneWaitsForYou, stateDotLabel} from '$lib/core/state-dot';
-	import {yourTurnRows, yourTurnText} from '$lib/core/your-turn';
+	import {
+		sessionAckKind,
+		yourTurnRows,
+		yourTurnText,
+	} from '$lib/core/your-turn';
 	import {agentSessionCount} from '$lib/core/started-by';
 	import {
 		folderName,
@@ -100,6 +104,7 @@
 		shipmatesStore,
 		openNewSessionForm,
 		dismissWaiting,
+		dismissYourTurn,
 	} from '$lib/session-store';
 	import {canDismissWaiting} from '$lib/core/live-sessions';
 	import {onMount} from 'svelte';
@@ -440,17 +445,30 @@
 		}),
 	);
 	// "✓ Seen" above the composer: acknowledge a session that waits for you
-	// without sending a message (which would only make it wait again). The same
-	// view-only dismissal as the Active strip's ✕.
+	// (amber, the Active strip's ✕) or whose turn ended (yellow "your turn", the
+	// ✕ in Needs you) without sending a message, which would only bring it back.
 	let canAckWaiting = $derived(
-		!appState.isStreaming &&
-			canDismissWaiting(currentListed, currentPresence, {
-				hasOpenQuestion: $shipmatesStore.inbox.some(
-					(i) => i.sessionFile === sessionInfo.sessionFile,
-				),
-				inboxError: !!$shipmatesStore.inboxError,
-			}),
+		canDismissWaiting(currentListed, currentPresence, {
+			hasOpenQuestion: $shipmatesStore.inbox.some(
+				(i) => i.sessionFile === currentListed?.path,
+			),
+			inboxError: !!$shipmatesStore.inboxError,
+		}),
 	);
+	let ackKind = $derived(
+		sessionAckKind({
+			session: currentListed,
+			canDismissWaiting: canAckWaiting,
+			streaming: appState.isStreaming,
+			readOnly,
+		}),
+	);
+	function ackCurrentSession() {
+		const listed = currentListed;
+		if (!listed) return;
+		if (canAckWaiting) dismissWaiting(listed.path).catch(() => {});
+		if (listed.yourTurn) dismissYourTurn(listed.path).catch(() => {});
+	}
 	let versionsTitle = $derived(
 		appState.serverVersion
 			? `App build ${version} · server ${appState.serverVersion}${appState.piVersion ? ` · pi ${appState.piVersion}` : ''}`
@@ -1638,26 +1656,36 @@
 					></span>
 					<span>Preparing the session agent...</span>
 				</div>
-			{:else if canAckWaiting && currentListed}
-				<!-- The agent is done and waits for you. "✓ Seen" dismisses it (view
-				     only, like the Active strip's ✕) without sending a message, which
-				     would only make it wait again. Never with an open question. -->
+			{:else if ackKind}
+				<!-- The agent is done: it waits for you (amber) or its turn ended
+				     (yellow "your turn"). "✓ Seen" dismisses it (view only, like the
+				     ✕ in Active / Needs you) without sending a message, which would
+				     only bring it back. The waiting dismissal never applies with an
+				     open question (canDismissWaiting); your turn has no such rule,
+				     as in Needs you. -->
 				<div
-					class="flex items-center gap-2 border-t border-amber-400/30 bg-amber-400/10 px-4 py-1.5 text-sm text-amber-400"
+					class="flex items-center gap-2 border-t px-4 py-1.5 text-sm {ackKind ===
+					'waiting'
+						? 'border-amber-400/30 bg-amber-400/10 text-amber-400'
+						: 'border-yellow-300/30 bg-yellow-300/10 text-yellow-300'}"
 				>
 					<span
 						class="min-w-0 flex-1 truncate"
-						title={currentPresence?.status ?? ''}
-						>Waiting for you{currentPresence?.status
-							? ` · ${currentPresence.status}`
-							: ''}</span
+						title={ackKind === 'waiting'
+							? (currentPresence?.status ?? '')
+							: (currentListed?.yourTurn?.preview ?? '')}
+						>{ackKind === 'waiting'
+							? `Waiting for you${currentPresence?.status ? ` · ${currentPresence.status}` : ''}`
+							: 'Finished, your turn'}</span
 					>
 					<button
 						type="button"
-						onclick={() => dismissWaiting(currentListed!.path).catch(() => {})}
-						class="flex-shrink-0 rounded-md border border-amber-400/50 px-2 py-0.5 text-xs font-medium hover:bg-amber-400/20"
-						title="Seen: drop it from Active and the waiting dots until it asks again"
-						>✓ Seen</button
+						onclick={ackCurrentSession}
+						class="flex-shrink-0 rounded-md border px-2 py-0.5 text-xs font-medium {ackKind ===
+						'waiting'
+							? 'border-amber-400/50 hover:bg-amber-400/20'
+							: 'border-yellow-300/50 hover:bg-yellow-300/20'}"
+						title="Seen: acknowledge it without replying">✓ Seen</button
 					>
 				</div>
 			{/if}
