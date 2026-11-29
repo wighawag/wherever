@@ -207,16 +207,21 @@ describe('ShipmatesService', () => {
     const file = SESSION(d.root);
     k.register({ sessionFile: file, cwd: '/home/u/lane' });
     const item = k.humanAsk({ from: file, question: 'Delete the old branch?' });
-    const { svc } = service(d);
+    const answered: string[] = [];
+    const { svc } = service(d, { onHumanAnswered: (f) => answered.push(f) });
     svc.start();
     await svc.ready();
     expect(svc.answer(item.id, '  ', 'web')).toMatchObject({ ok: false });
+    expect(answered).toEqual([]);
     expect(svc.answer(item.id, 'yes, delete it', 'web')).toEqual({ ok: true });
+    // The host clears the asker's "your turn" from this.
+    expect(answered).toEqual([path.resolve(file)]);
     expect(k.item(item.id)).toMatchObject({ state: 'answered', answer: 'yes, delete it', answerChannel: 'web' });
     const delivered = k.pendingFor(file);
     expect(delivered).toHaveLength(1);
     expect(delivered[0]).toMatchObject({ origin: 'human', text: 'yes, delete it', relay: { channel: 'web', itemId: item.id } });
     expect(svc.answer(item.id, 'again', 'web')).toMatchObject({ ok: false });
+    expect(answered).toHaveLength(1);
   });
 
   it('pushes EVERY open item once, across restarts, and a reply to its message answers it', async () => {
@@ -260,7 +265,8 @@ describe('ShipmatesService', () => {
     first.svc.stop();
 
     // A restart remembers it (the record is in wherever's state dir).
-    const second = service(d);
+    const answeredBy: string[] = [];
+    const second = service(d, { onHumanAnswered: (f) => answeredBy.push(f) });
     second.svc.start();
     await second.svc.ready();
     second.svc.setNotifier(notifier);
@@ -270,7 +276,9 @@ describe('ShipmatesService', () => {
     expect(second.svc.answerFromReply('telegram:42:999', 'yes', 'telegram')).toEqual({ handled: false });
     expect(second.svc.answerFromReply('telegram:42:101', 'yes, MIT', 'telegram')).toEqual({ handled: true, reply: '✅ Answered: Approve the MIT license?', answered: true });
     expect(k.item(blocking.id)).toMatchObject({ state: 'answered', answer: 'yes, MIT', answerChannel: 'telegram' });
+    expect(answeredBy).toEqual([path.resolve(file)]);
     expect(second.svc.answerFromReply('telegram:42:101', 'no', 'telegram')).toEqual({ handled: true, reply: 'Already answered in Telegram.', answered: false });
+    expect(answeredBy).toHaveLength(1);
     expect(k.item(blocking.id)).toMatchObject({ answer: 'yes, MIT' });
   });
 

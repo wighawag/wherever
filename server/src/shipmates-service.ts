@@ -280,6 +280,13 @@ export interface ShipmatesServiceOptions {
   onUpdate(snapshot: ShipmatesSnapshot): void;
   /** Called on every shipmates change, unthrottled (the host wakes evicted children from it). */
   onShipmatesChange?(): void;
+  /**
+   * The human answered an item through wherever (web or Telegram): called with
+   * the asking session's file, normalized. The host clears its "your turn"
+   * mark, since the human has replied (the answer reaches the session as a
+   * shipmates delivery, which carries no web origin).
+   */
+  onHumanAnswered?(sessionFile: string): void;
   /** Leading + trailing throttle of `onUpdate`, like `sessions_updated` (default 2000 ms). */
   throttleMs?: number;
   /** How often shipmates' database is polled for changes (shipmates' D6 interval, default 1000 ms). */
@@ -470,13 +477,25 @@ export class ShipmatesService {
     if (!k) return { ok: false, error: SHIPMATES_DISABLED_ERROR };
     if (typeof itemId !== 'string' || !itemId) return { ok: false, error: 'no item id' };
     if (typeof text !== 'string' || !text.trim()) return { ok: false, error: 'the answer is empty' };
+    let asker: string | undefined;
     try {
+      asker = k.item(itemId)?.session;
       k.answerItem(itemId, text, { channel });
     } catch (err) {
       return { ok: false, error: (err as Error).message };
     }
+    this.humanAnswered(asker);
     this.onChange();
     return { ok: true };
+  }
+
+  private humanAnswered(asker: string | undefined): void {
+    if (!asker) return;
+    try {
+      this.opts.onHumanAnswered?.(normalizeSessionFile(asker));
+    } catch (err) {
+      this.log.warn(`[wherever] shipmates: onHumanAnswered failed: ${(err as Error).message}`);
+    }
   }
 
   /** The open shipmates connection (the spawn/stop host reads ownership through it), or null. */
@@ -691,6 +710,7 @@ export class ShipmatesService {
       if ((code === 'answered' || code === 'withdrawn') && now && now.state !== 'open') return { handled: true, reply: alreadyClosedReply(now), answered: false };
       return { handled: true, reply: `⚠️ Could not answer: ${(err as Error).message}`, answered: false };
     }
+    this.humanAnswered(item.session);
     this.onChange();
     return { handled: true, reply: `✅ Answered: ${clip(item.question, 120)}`, answered: true };
   }

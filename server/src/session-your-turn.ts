@@ -22,9 +22,12 @@
 //   not mark.
 // - a later run that is not the human's leaves the mark alone: the human has
 //   still not read the earlier answer.
-// - it is CLEARED by a human reply (a user message from the web or Telegram),
-//   by the ✕ in Needs you (`POST /sessions/your-turn`), by closing the session,
-//   and by deleting it. Opening the session does not clear it, on purpose.
+// - it is CLEARED by a human reply (a user message from the web or Telegram,
+//   or an answer to one of its shipmates questions from the web or Telegram:
+//   `ShipmatesService`'s `onHumanAnswered`, since that answer reaches the
+//   session as a shipmates delivery with no web origin), by the ✕ in Needs
+//   you (`POST /sessions/your-turn`), by closing the session, and by
+//   deleting it. Opening the session does not clear it, on purpose.
 //
 // Server-side (like stars) so a mark seen on the phone is the same on the
 // laptop; reported per session by `/sessions` as `yourTurn: {at, preview}`.
