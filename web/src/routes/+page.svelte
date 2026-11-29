@@ -99,7 +99,9 @@
 		isAssistantSession,
 		shipmatesStore,
 		openNewSessionForm,
+		dismissWaiting,
 	} from '$lib/session-store';
+	import {canDismissWaiting} from '$lib/core/live-sessions';
 	import {onMount} from 'svelte';
 	import {version} from '$app/environment';
 	import {url} from '$lib/core/utils/web/path';
@@ -424,15 +426,30 @@
 		return undefined;
 	});
 	let currentStarred = $derived(!!currentListed?.starred);
+	let currentPresence = $derived(
+		sessionInfo.sessionFile
+			? presenceByFile($shipmatesStore.presence).get(sessionInfo.sessionFile)
+			: undefined,
+	);
 	// The open session's dot on the sidebar's current-session line.
 	let currentDot = $derived(
 		openSessionDot({
 			listed: currentListed,
 			streaming: appState.isStreaming,
-			presence: sessionInfo.sessionFile
-				? presenceByFile($shipmatesStore.presence).get(sessionInfo.sessionFile)
-				: undefined,
+			presence: currentPresence,
 		}),
+	);
+	// "✓ Seen" above the composer: acknowledge a session that waits for you
+	// without sending a message (which would only make it wait again). The same
+	// view-only dismissal as the Active strip's ✕.
+	let canAckWaiting = $derived(
+		!appState.isStreaming &&
+			canDismissWaiting(currentListed, currentPresence, {
+				hasOpenQuestion: $shipmatesStore.inbox.some(
+					(i) => i.sessionFile === sessionInfo.sessionFile,
+				),
+				inboxError: !!$shipmatesStore.inboxError,
+			}),
 	);
 	let versionsTitle = $derived(
 		appState.serverVersion
@@ -1620,6 +1637,28 @@
 						class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-brand-blue border-t-transparent"
 					></span>
 					<span>Preparing the session agent...</span>
+				</div>
+			{:else if canAckWaiting && currentListed}
+				<!-- The agent is done and waits for you. "✓ Seen" dismisses it (view
+				     only, like the Active strip's ✕) without sending a message, which
+				     would only make it wait again. Never with an open question. -->
+				<div
+					class="flex items-center gap-2 border-t border-amber-400/30 bg-amber-400/10 px-4 py-1.5 text-sm text-amber-400"
+				>
+					<span
+						class="min-w-0 flex-1 truncate"
+						title={currentPresence?.status ?? ''}
+						>Waiting for you{currentPresence?.status
+							? ` · ${currentPresence.status}`
+							: ''}</span
+					>
+					<button
+						type="button"
+						onclick={() => dismissWaiting(currentListed!.path).catch(() => {})}
+						class="flex-shrink-0 rounded-md border border-amber-400/50 px-2 py-0.5 text-xs font-medium hover:bg-amber-400/20"
+						title="Seen: drop it from Active and the waiting dots until it asks again"
+						>✓ Seen</button
+					>
 				</div>
 			{/if}
 			<ChatInput

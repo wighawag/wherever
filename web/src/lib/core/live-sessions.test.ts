@@ -7,6 +7,7 @@ import {
 	liveStateCounts,
 	liveStripHeader,
 	isWaitingDismissed,
+	canDismissWaiting,
 	openQuestionsBySession,
 	askingText,
 	sessionListLabel,
@@ -488,6 +489,31 @@ describe('a dismissed "waiting for you" row', () => {
 		expect(
 			isWaitingDismissed(session({waitingDismissedAt: 100}), undefined),
 		).toBe(false);
+	});
+
+	it('canDismissWaiting: offered on the session page only while dismissable', () => {
+		const ok = {hasOpenQuestion: false, inboxError: false};
+		expect(canDismissWaiting(session(), waiting(1), ok)).toBe(true);
+		// Already dismissed, then back once it declares again.
+		expect(
+			canDismissWaiting(session({waitingDismissedAt: 100}), waiting(50), ok),
+		).toBe(false);
+		expect(
+			canDismissWaiting(session({waitingDismissedAt: 100}), waiting(101), ok),
+		).toBe(true);
+		// Never with an open question, nor while the inbox could not be read.
+		expect(
+			canDismissWaiting(session(), waiting(1), {...ok, hasOpenQuestion: true}),
+		).toBe(false);
+		expect(
+			canDismissWaiting(session(), waiting(1), {...ok, inboxError: true}),
+		).toBe(false);
+		// Not waiting for the human, or not listed.
+		expect(canDismissWaiting(session(), presence({state: 'running'}), ok)).toBe(
+			false,
+		);
+		expect(canDismissWaiting(session(), undefined, ok)).toBe(false);
+		expect(canDismissWaiting(undefined, waiting(1), ok)).toBe(false);
 	});
 
 	it('leaves the strip, while a running or newly waiting session stays', () => {

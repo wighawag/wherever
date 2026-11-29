@@ -48,6 +48,29 @@ export function isWaitingDismissed(
 }
 
 /**
+ * Whether the open session's page offers "✓ Seen" (the same dismissal as the
+ * Active strip's ✕, `dismissWaiting`): it waits for the human, has not been
+ * dismissed since it last declared so, has no open question (only an answer
+ * ends that wait) and the inbox was read (a failed read could hide one).
+ */
+export function canDismissWaiting(
+	session: Pick<LiveSessionLike, 'waitingDismissedAt'> | undefined,
+	presence: Pick<ShipmatesPresence, 'state' | 'since'> | undefined,
+	{
+		hasOpenQuestion,
+		inboxError,
+	}: {hasOpenQuestion: boolean; inboxError: boolean},
+): boolean {
+	return (
+		!!session &&
+		presence?.state === 'waiting-for-human' &&
+		!hasOpenQuestion &&
+		!inboxError &&
+		!isWaitingDismissed(session, presence)
+	);
+}
+
+/**
  * A session's live state. Precedence, first match wins: the presence says it
  * waits for the human; it waits on a session; it is working (`isWorking`, from
  * `/sessions` and `session_working`, so it holds without shipmates) or its

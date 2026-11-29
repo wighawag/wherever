@@ -350,7 +350,8 @@ export async function dismissYourTurn(sessionFile: string): Promise<void> {
 
 /**
  * Dismiss a session's "waiting for you" row in the Active strip (POST
- * /sessions/waiting-dismiss), the ✕ on the row. View only: shipmates'
+ * /sessions/waiting-dismiss), the ✕ on the row and the session page's
+ * "✓ Seen". View only: shipmates'
  * declaration stays, and the row comes back once the session declares waiting
  * again (`isWaitingDismissed`). Optimistic: the row goes at once and comes
  * back if the server refuses. The optimistic value is "forever"
