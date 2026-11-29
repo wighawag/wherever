@@ -630,6 +630,13 @@ describe('ShipmatesService', () => {
     // Each declares, then is unloaded (presence gone, the settings kept); `live` stays.
     for (const f of [live, unloaded, gone, wakeOff]) k.register({ sessionFile: f, cwd: '/home/u/lane' });
     for (const f of [live, unloaded, gone]) k.update(f, { state: 'waiting-for-human', declaredWaiting: true });
+    // shipmates D42: a declaration holds only while an item the session raised is open.
+    for (const f of [live, unloaded, gone]) k.humanAsk({ from: f, question: 'which?' });
+    const bare = path.join(d.root, 'sessions', 'bare.jsonl');
+    fs.writeFileSync(bare, '');
+    k.register({ sessionFile: bare, cwd: '/home/u/lane' });
+    k.update(bare, { state: 'waiting-for-human', declaredWaiting: true });
+    k.unregister(bare);
     k.update(wakeOff, { wake: false });
     for (const f of [unloaded, gone, wakeOff]) k.unregister(f);
     // `gone`'s transcript was never written.

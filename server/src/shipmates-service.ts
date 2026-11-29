@@ -403,12 +403,14 @@ export class ShipmatesService {
   }
 
   /**
-   * Sessions that declared `waiting-for-human` and are not loaded anywhere
-   * (shipmates D40 keeps the declaration by file; presence went with the
-   * unload). Shown as waiting, or a session waiting on the human with no open
-   * inbox item (a bare `session_register`) would vanish from view once wherever
-   * unloads it. Not for a transcript that is gone or archived. Each session is
-   * read on its own: a failure drops that one, never the snapshot.
+   * Sessions that wait for the human and are not loaded anywhere (shipmates D40
+   * keeps the declaration by file; presence went with the unload). Shown as
+   * waiting, or they would vanish from view once wherever unloads them. Only
+   * while the declaration holds (shipmates D42, `waitsForHuman`: an item the
+   * session raised is still open): a bare `session_register` with nothing
+   * open waits for nothing the human owes. Not for a transcript that is gone
+   * or archived. Each session is read on its own: a failure drops that one,
+   * never the snapshot.
    */
   private unloadedWaiting(k: Shipmates, live: ReadonlyMap<string, Presence>): ShipmatesPresenceView[] {
     let settings;
@@ -420,7 +422,7 @@ export class ShipmatesService {
     }
     const out: ShipmatesPresenceView[] = [];
     for (const s of settings) {
-      if (!s.declaredWaiting || live.has(s.sessionFile)) continue;
+      if (!s.waitsForHuman || live.has(s.sessionFile)) continue;
       try {
         if (!fs.existsSync(s.sessionFile) || k.archiveMark(s.sessionFile) || k.isLive(s.sessionFile)) continue;
       } catch {

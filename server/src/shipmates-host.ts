@@ -22,9 +22,10 @@ import type { Shipmates, ShipmatesHost, SpawnRequest, SpawnResult, StopOutcome }
  *   - a child it spawned, by D29's rule (a message after its last stop);
  *   - any other server session it unloaded, under the rule the session's own
  *     delivery would have applied (`planDelivery`): never with waking off,
- *     only for a human-origin message once it declared `waiting-for-human`,
- *     and never for a message already pending as it left (held on purpose, an
- *     Esc included) or older than its last stop. What was pending is recorded
+ *     only for a human-origin message while it waits for the human (shipmates
+ *     D42 `waitsForHuman`: declared and an item still open), and never for a
+ *     message already pending as it left (held on purpose, an Esc included)
+ *     or older than its last stop. What was pending is recorded
  *     as the session leaves the pool (`noteUnloaded`).
  *   Waking off and the declaration come from shipmates' per-session settings
  *   (its D40: `setting(file)`, kept across the unload), for children too.
@@ -230,15 +231,26 @@ export class WhereverShipmatesHost implements ShipmatesHost {
   /**
    * The rule the session's own delivery would have applied: a message after its
    * last stop (D29), none with waking off, only a human-origin one while it
-   * declared waiting for the human, none already pending as it left.
+   * waits for the human, none already pending as it left. "Waits" is shipmates'
+   * `waitsForHuman` (its D42): declared AND an item it raised still open. A bare
+   * declaration with nothing open holds nothing; on 2026-11-28 a QA session
+   * that declared it while waiting for a fix session's report was not woken by
+   * that report, which sat pending until the human typed into it.
+   *
+   * What was pending at the unload is not held when the declaration has
+   * lapsed since (declared, nothing open any more): it was held for the
+   * human's item, which is closed now (withdrawn from the CLI while unloaded),
+   * or by a bare declaration recorded before D42. The session's own delivery
+   * would deliver it now. Not an Esc hold: a run clears the declaration.
    */
   private hasWakingMessage(k: Shipmates, file: string, record: UnloadedRecord | null): boolean {
     const stop = k.lastStopAt(file) ?? -1;
     // The session's own settings, kept by shipmates across the unload (D40).
     const setting = k.setting(file);
     if (!setting.wake) return false;
-    const held = record?.held ?? [];
-    return k.pendingFor(file).some((m) => m.createdAt > stop && !held.includes(m.id) && (!setting.declaredWaiting || m.origin === 'human'));
+    const lapsed = setting.declaredWaiting && !setting.waitsForHuman;
+    const held = lapsed ? [] : (record?.held ?? []);
+    return k.pendingFor(file).some((m) => m.createdAt > stop && !held.includes(m.id) && (!setting.waitsForHuman || m.origin === 'human'));
   }
 
   /** Forget a session whose transcript is gone for good (deleted after its undo window). */

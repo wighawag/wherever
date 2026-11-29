@@ -240,7 +240,9 @@ describe('shipmates spawn and stop through the session pool', () => {
     const { pool, host } = setup();
     const sender = await newSession(pool);
     const file = await settledSession(pool);
-    // It declares through the real tool, as an agent does (@shipmates/pi writes it through, D40).
+    // It declares through the real tool, as an agent does (@shipmates/pi writes it through, D40),
+    // with an item open: shipmates D42 holds agent messages only while one is.
+    fake.queue({ kind: 'tool-call', toolName: 'human_ask', input: { question: 'go ahead?', blocking: false } });
     fake.queue({ kind: 'tool-call', toolName: 'session_register', input: { state: 'waiting-for-human' } });
     await pool.sendUserMessage(file, 'wait for the human');
     await until(() => !pool.isStreaming(file) && shipmates.presence(file)?.state === 'waiting-for-human');
@@ -258,6 +260,44 @@ describe('shipmates spawn and stop through the session pool', () => {
     await until(() => sentToModel().includes('the human answers: yes, go ahead'));
   }, 60_000);
 
+  it('a session that declared waiting for the human with no item open is woken by an agent message (shipmates D42)', async () => {
+    const { pool, host } = setup();
+    const sender = await newSession(pool);
+    const file = await settledSession(pool);
+    // What a QA orchestrator did on 2026-11-28: declared, though it waited for a report.
+    fake.queue({ kind: 'tool-call', toolName: 'session_register', input: { state: 'waiting-for-human', status: 'ready for reports' } });
+    await pool.sendUserMessage(file, 'wait for the report');
+    await until(() => !pool.isStreaming(file) && shipmates.presence(file)?.status === 'ready for reports');
+    expect(shipmates.setting(file)).toMatchObject({ declaredWaiting: true, waitsForHuman: false });
+    await pool.destroySession(file, 'idle timeout');
+    shipmates.send({ from: sender.sessionFile, to: file, text: 'the fix session reports DONE' });
+    host.wakeEvicted();
+    await until(() => pool.getSession(file));
+    await until(() => sentToModel().includes('the fix session reports DONE'));
+  }, 60_000);
+
+  it('a message held for an item that closed while the session was unloaded wakes it (shipmates D42)', async () => {
+    const { pool, host } = setup();
+    const sender = await newSession(pool);
+    const file = await settledSession(pool);
+    fake.queue({ kind: 'tool-call', toolName: 'human_ask', input: { question: 'still needed?', blocking: false } });
+    fake.queue({ kind: 'tool-call', toolName: 'session_register', input: { state: 'waiting-for-human' } });
+    await pool.sendUserMessage(file, 'ask the human');
+    await until(() => !pool.isStreaming(file) && shipmates.presence(file)?.state === 'waiting-for-human');
+    shipmates.send({ from: sender.sessionFile, to: file, text: 'a report held for the human' });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(shipmates.pendingFor(file)).toHaveLength(1);
+    await pool.destroySession(file, 'idle timeout');
+    host.wakeEvicted();
+    await stillUnloaded(pool, file);
+    // The question no longer stands (withdrawn from the CLI while unloaded): nothing is open.
+    const [item] = shipmates.inbox().filter((i) => i.session === file);
+    shipmates.withdrawItem(file, item.id);
+    host.wakeEvicted();
+    await until(() => pool.getSession(file));
+    await until(() => sentToModel().includes('a report held for the human'));
+  }, 60_000);
+
   it("shipmates' own per-session settings (D40) decide, for a child too", async () => {
     const { pool, host } = setup();
     const owner = await newSession(pool);
@@ -270,6 +310,7 @@ describe('shipmates spawn and stop through the session pool', () => {
 
     // It declared waiting for the human as it went (kept by shipmates, D40).
     shipmates.update(file, { declaredWaiting: true });
+    shipmates.humanAsk({ from: file, question: 'which?' });
     shipmates.send({ from: owner.sessionFile, to: file, text: 'an agent ping for the child' });
     host.wakeEvicted();
     await stillUnloaded(pool, file);
