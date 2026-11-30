@@ -41,6 +41,38 @@ describe('foldersForAudience', () => {
 		]);
 	});
 
+	it("orders folders by the audience's own newest session", () => {
+		type T = {
+			name: string;
+			sessions: {path: string; startedBy?: string; modified: string}[];
+		};
+		const fs: T[] = [
+			{
+				name: 'agent-busy',
+				sessions: [
+					{path: 'a1', startedBy: 'agent', modified: '2026-01-03'},
+					{path: 'h1', modified: '2026-01-01'},
+				],
+			},
+			{
+				name: 'human-busy',
+				sessions: [
+					{path: 'h2', modified: '2026-01-02'},
+					{path: 'a2', startedBy: 'agent', modified: '2026-01-01'},
+				],
+			},
+			{name: 'empty', sessions: []},
+		];
+		expect(foldersForAudience(fs, 'human').map((f) => f.name)).toEqual([
+			'human-busy',
+			'agent-busy',
+			'empty',
+		]);
+		expect(
+			foldersForAudience([...fs].reverse(), 'agent').map((f) => f.name),
+		).toEqual(['agent-busy', 'human-busy']);
+	});
+
 	it('keeps an untouched folder as the same object', () => {
 		expect(foldersForAudience(folders, 'human')[1]).toBe(folders[2]);
 	});
