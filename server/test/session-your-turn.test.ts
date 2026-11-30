@@ -107,6 +107,56 @@ describe('YourTurnTracker', () => {
     expect(store.get(F)).toBeUndefined();
   });
 
+  const delivery = (origins: string[]) =>
+    ev({ type: 'message_end', message: { role: 'custom', customType: 'shipmates', content: '[shipmates] 1 message for you', details: { origins } } });
+
+  const boundary = (origins: string[]) =>
+    ev({ type: 'entry_appended', entry: { type: 'custom_message', customType: 'shipmates', content: '[shipmates]', details: { origins } } });
+  const settled = ev({ type: 'agent_settled' });
+
+  it("marks a run started by the human's shipmates answer (a wake: message_end)", () => {
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, delivery(['agent', 'human']), null);
+    tracker.onEvent(F, reply('Updated both specs.'), null);
+    expect(store.get(F)).toEqual({ at: 42, preview: 'Updated both specs.' });
+    expect(marked).toEqual([F]);
+  });
+
+  it("marks a run the human's answer joins mid-run (turn_end: entry_appended inside the run)", () => {
+    run('none');
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, boundary(['human']), null);
+    expect(store.get(F)).toBeUndefined(); // the answer is a reply: the old mark goes
+    tracker.onEvent(F, reply('mid-run answer'), null);
+    expect(store.get(F)?.preview).toBe('mid-run answer');
+  });
+
+  it("marks pi's continuation after the human's answer at settle (entry_appended after agent_end)", () => {
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, reply('working'), null);
+    tracker.onEvent(F, boundary(['human']), null);
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, reply('continued for you'), null);
+    tracker.onEvent(F, settled, null);
+    expect(store.get(F)?.preview).toBe('continued for you');
+    // A settle without continuation drops it: a later agent run does not mark.
+    store.clear([F]);
+    tracker.onEvent(F, boundary(['human']), null);
+    tracker.onEvent(F, settled, null);
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, reply('unrelated wake'), null);
+    expect(store.get(F)).toBeUndefined();
+  });
+
+  it('does not mark a run carrying only agent or human-relayed deliveries', () => {
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, delivery(['agent', 'human-relayed']), null);
+    tracker.onEvent(F, boundary(['human-relayed']), null);
+    tracker.onEvent(F, ev({ type: 'message_end', message: { role: 'custom', customType: 'other', details: { origins: ['human'] } } }), null);
+    tracker.onEvent(F, reply('done'), null);
+    expect(store.get(F)).toBeUndefined();
+  });
+
   it('keeps the mark through a later run that is not the human, and clears it on a human reply', () => {
     run('none');
     tracker.onEvent(F, start, null);

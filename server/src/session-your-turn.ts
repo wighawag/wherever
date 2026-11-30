@@ -17,10 +17,26 @@
 //   origin is a web send (`none`, ADR 0014) and it ends (`agent_end`, not
 //   `willRetry`) with a last assistant message that was not aborted (Esc). A
 //   Telegram send does not mark: its reply already went to Telegram, where the
-//   human is. A scheduled job, a spawn prompt, a shipmates delivery or text
-//   typed in a bridged terminal (no recorded origin) do not mark either. A
-//   synthesized `agent_end` without messages (a CLI bridge that went away) does
-//   not mark.
+//   human is. A scheduled job, a spawn prompt, any other shipmates delivery
+//   (below) or text typed in a bridged terminal (no recorded origin) do not
+//   mark either. A synthesized `agent_end` without messages (a CLI bridge that
+//   went away) does not mark.
+// - a run also MARKS the session when it contains a shipmates delivery of the
+//   human's own words (a `shipmates` custom message whose `details.origins`
+//   holds `human`: the human answered one of its inbox items, from the web,
+//   Telegram, a human's `shipmates tell`). That answer reaches the session
+//   with no web origin, yet the session's reply to it is for the human, so it
+//   marks like a web send. pi surfaces it in one of three ways: a
+//   `message_end` (a wake of an idle session, which starts the run, or one
+//   attached by `before_agent_start`); an `entry_appended` inside a run (a
+//   `turn_end` boundary entry: the answer joins the run); or an
+//   `entry_appended` after `agent_end` (an `agent_before_settle` entry: pi
+//   then continues with a fresh `agent_start`, so the mark is carried into
+//   that continuation, and dropped at `agent_settled` if none comes). A
+//   `human-relayed` or `agent` delivery does not mark: another session passed
+//   the words on, and the human is not waiting on this one. CLI-bridged
+//   sessions only see the `message_end` form (the bridge does not forward
+//   `entry_appended`).
 // - every `assistant_notify` (even one no channel delivered) also MARKS the session its tap opens
 //   (`markNotified`, unless the call passes `markYourTurn: false`):
 //   `navigateSessionId` when given, else the calling session (for an isolated
@@ -135,6 +151,21 @@ export function lastAssistantOf(messages: unknown): { text: string; aborted: boo
 }
 
 /**
+ * A shipmates delivery carrying the human's own words: @shipmates/pi's
+ * `shipmates` custom message (live, `role: 'custom'`) or the `custom_message`
+ * entry pi appends for a boundary delivery, whose `details.origins` lists each
+ * delivered message's origin. `human` only comes from a human act (an answer
+ * from wherever, or a human running `shipmates tell`; shipmates ADR 0003),
+ * never from a tool.
+ */
+export function isHumanShipmatesDelivery(messageOrEntry: unknown): boolean {
+  const m = messageOrEntry as { role?: unknown; type?: unknown; customType?: unknown; details?: { origins?: unknown } } | null | undefined;
+  if (!m || (m.role !== 'custom' && m.type !== 'custom_message') || m.customType !== 'shipmates') return false;
+  const origins = m.details?.origins;
+  return Array.isArray(origins) && origins.includes('human');
+}
+
+/**
  * The marks, in memory, loaded lazily and cached per file path (the state dir
  * is re-read from the environment on every call, so tests that point it
  * elsewhere get their own store). Every change is written through.
@@ -225,6 +256,14 @@ export class YourTurnTracker {
   private readonly humanRun = new Set<string>();
   /** Sessions whose run ended with `willRetry`: the retry's `agent_start` continues it. */
   private readonly retrying = new Set<string>();
+  /** Sessions between `agent_start` and `agent_end`. */
+  private readonly inRun = new Set<string>();
+  /**
+   * Sessions that got the human's answer as an `agent_before_settle` entry,
+   * after `agent_end`: pi's continuation (the next `agent_start`) is a human run.
+   * Dropped at `agent_settled` when no continuation came.
+   */
+  private readonly answeredAtSettle = new Set<string>();
   private readonly now: () => number;
 
   constructor(private readonly opts: YourTurnTrackerOptions) {
@@ -235,13 +274,33 @@ export class YourTurnTracker {
     const file = normalizeSessionFile(rawFile);
     const type = event.type as string;
     if (type === 'agent_start') {
+      this.inRun.add(file);
       if (!this.retrying.delete(file)) this.humanRun.delete(file);
+      if (this.answeredAtSettle.delete(file)) this.humanRun.add(file);
+      return;
+    }
+    if (type === 'agent_settled') {
+      this.answeredAtSettle.delete(file);
+      return;
+    }
+    if (type === 'entry_appended' && isHumanShipmatesDelivery((event as any).entry)) {
+      // The human's answer as a boundary entry (header): inside a run it joins
+      // it (`turn_end`); after `agent_end` it starts pi's continuation.
+      if (this.inRun.has(file)) this.humanRun.add(file);
+      else this.answeredAtSettle.add(file);
+      if (this.opts.store.clear([file])) this.opts.onChange?.();
       return;
     }
     if (type === 'auto_retry_end' && !(event as any).success) {
       // The retry was cancelled or failed: no agent_start continues the run.
       this.retrying.delete(file);
       this.humanRun.delete(file);
+      return;
+    }
+    if (type === 'message_end' && isHumanShipmatesDelivery((event as any).message)) {
+      // The human answered one of its items (header): this run's reply is for them.
+      this.humanRun.add(file);
+      if (this.opts.store.clear([file])) this.opts.onChange?.();
       return;
     }
     if (type === 'message_end' && (event as any).message?.role === 'user') {
@@ -255,6 +314,7 @@ export class YourTurnTracker {
       return;
     }
     if (type !== 'agent_end') return;
+    this.inRun.delete(file);
     if ((event as any).willRetry) {
       this.retrying.add(file);
       return;
@@ -289,6 +349,8 @@ export class YourTurnTracker {
     const file = normalizeSessionFile(sessionFile);
     this.humanRun.delete(file);
     this.retrying.delete(file);
+    this.inRun.delete(file);
+    this.answeredAtSettle.delete(file);
     this.opts.store.clear([file]);
   }
 }
