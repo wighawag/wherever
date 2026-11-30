@@ -16,7 +16,8 @@ import { b64urlEncode, SUBSCRIPTIONS_FILE, VAPID_FILE } from '../src/web-push.ts
  *  - active: a coding session's `assistant_notify` pushes the service worker's
  *    payload to EVERY subscribed device during its turn, opening that session; a
  *    410 prunes; a scheduled job that does not notify pushes nothing; an
- *    isolated job's notify opens the session that scheduled it;
+ *    isolated job's notify opens and marks its own session (the folder that
+ *    scheduled it stays the source);
  *  - the `/push/*` routes are token-gated;
  *  - `assistantFolder` unset, or the folder lock held by another server: no
  *    VAPID key, the push routes answer exactly like an unknown route, and
@@ -92,9 +93,9 @@ async function assistantStatus(port: number): Promise<any> {
   return (await (await fetch(`http://127.0.0.1:${port}/config`)).json()).assistant;
 }
 
-async function until(pred: () => boolean, timeoutMs = 20_000): Promise<void> {
+async function until(pred: () => boolean | Promise<boolean>, timeoutMs = 20_000): Promise<void> {
   const start = Date.now();
-  while (!pred()) {
+  while (!(await pred())) {
     if (Date.now() - start > timeoutMs) throw new Error('timed out waiting');
     await new Promise((r) => setTimeout(r, 25));
   }
@@ -182,7 +183,7 @@ async function expectPushRoutesUnknown(port: number): Promise<void> {
 }
 
 describe('assistant_notify and Web Push (real server)', () => {
-  it('active: notify pushes to every device and opens the caller; 410 prunes; a silent job pushes nothing; a job notify opens its origin', async () => {
+  it('active: notify pushes to every device and opens the caller; 410 prunes; a silent job pushes nothing; a job notify opens and marks its own session', async () => {
     const root = tmp();
     const folder = path.join(root, 'assistant');
     const push = await fakePushService();
@@ -240,7 +241,9 @@ describe('assistant_notify and Web Push (real server)', () => {
     expect((await assistantStatus(h.port)).webPush.subscriptions).toBe(2);
 
     // A scheduled job that does not call assistant_notify pushes nothing; one
-    // that does opens the session that scheduled it. `at` a few seconds ahead,
+    // that does opens its OWN session (which holds the result) and marks it
+    // "your turn", so it shows in Needs you though it is agent-started. The
+    // source is still the folder that scheduled it. `at` a few seconds ahead,
     // so the job's turn starts after this turn and the fake's queue is set.
     const pushedBefore = push.received.length;
     const at = new Date(Date.now() + 3_000).toISOString();
@@ -257,15 +260,28 @@ describe('assistant_notify and Web Push (real server)', () => {
     await until(() => push.received.length >= pushedBefore + 2, 30_000);
     const jobPushes = push.received.slice(pushedBefore);
     const fromJob = jobPushes.map((r) => (r.path === '/ok/phone' ? phone : laptop).decrypt(r.body));
+    const jobNavigate = fromJob[0]!.notification.navigate as string;
+    expect(jobNavigate).not.toBe(`/#${coding.sessionId}`);
     for (const p of fromJob) {
       expect(p.notification).toEqual({
         title: `${path.basename(web.workspace)}: CI`,
         body: 'red',
-        navigate: `/#${coding.sessionId}`,
+        navigate: jobNavigate,
         tag: expect.stringMatching(/^update-/),
         data: { kind: 'update' },
       });
     }
+    // The tap target is the job's own session: listed (agent-started, in
+    // <assistant>/jobs) with the notification as its "your turn" mark.
+    const jobSessionId = decodeURIComponent(jobNavigate.slice(2));
+    const listedJobSession = async () => {
+      const listing = await (await fetch(`http://127.0.0.1:${h.port}/sessions`)).json();
+      return listing.folders.flatMap((f: any) => f.sessions).find((s: any) => s.id === jobSessionId);
+    };
+    // The mark is made right after the push is sent.
+    let jobSession: any;
+    await until(async () => !!(jobSession = await listedJobSession())?.yourTurn, 10_000);
+    expect(jobSession).toMatchObject({ startedBy: 'agent', yourTurn: { preview: 'red' } });
   }, 180_000);
 
   it('notify with navigateSessionId marks that session "your turn" (body as preview); an unknown id marks nothing', async () => {

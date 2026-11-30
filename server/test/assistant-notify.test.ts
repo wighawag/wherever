@@ -39,20 +39,21 @@ describe('resolveNotifyTarget (tap-target precedence)', () => {
     });
   });
 
-  it('a given jobId opens the job origin session', () => {
+  it('a given jobId is context only: the tap opens the calling session (it holds the content)', () => {
     expect(resolveNotifyTarget({ ...base, jobId: 'job-ci' })).toEqual({
-      sessionId: 'coding-session',
-      via: 'job',
+      sessionId: 'caller',
+      via: 'caller',
       jobId: 'job-ci',
       job: jobs['job-ci'],
     });
   });
 
-  it('an isolated job session (the job mapping) opens its job origin session', () => {
-    expect(resolveNotifyTarget({ ...base, callerSessionId: 'job-session', callerJobId: 'job-ci' })).toMatchObject({
-      sessionId: 'coding-session',
-      via: 'job',
+  it('an isolated job session (the job mapping) opens ITSELF, not the job origin, keeping the job as context', () => {
+    expect(resolveNotifyTarget({ ...base, callerSessionId: 'job-session', callerJobId: 'job-ci' })).toEqual({
+      sessionId: 'job-session',
+      via: 'caller',
       jobId: 'job-ci',
+      job: jobs['job-ci'],
     });
   });
 
@@ -60,6 +61,10 @@ describe('resolveNotifyTarget (tap-target precedence)', () => {
     expect(resolveNotifyTarget(base)).toMatchObject({ sessionId: 'caller', via: 'caller', jobId: null });
     expect(resolveNotifyTarget({ ...base, jobId: 'removed' })).toMatchObject({ sessionId: 'caller', via: 'caller', job: null });
     expect(resolveNotifyTarget({ ...base, jobId: 'job-handwritten' })).toMatchObject({ sessionId: 'caller', via: 'caller' });
+  });
+
+  it('a caller without a session id and no navigateSessionId has no tap target', () => {
+    expect(resolveNotifyTarget({ ...base, callerSessionId: null, jobId: 'job-ci' })).toMatchObject({ sessionId: null, via: 'caller', jobId: 'job-ci' });
   });
 
   it('source: the job origin folder, else the calling session folder', () => {
@@ -90,10 +95,18 @@ describe('notifyOp', () => {
     expect((r as { text: string }).text).toContain('webpush (1 device)');
   });
 
-  it('from an isolated job session, opens the job origin and names its folder', async () => {
+  it('from an isolated job session, opens that job session (it holds the result) and names the job origin folder', async () => {
     const { backend, sent } = fakeBackend();
     await notifyOp(backend, { sessionId: 'job-session', cwd: '/home/u/assistant/jobs', sessionFile: '/s/job-1.jsonl' }, { title: 'CI', body: 'red' });
-    expect(sent[0]).toMatchObject({ navigate: 'coding-session', source: 'my-app' });
+    expect(sent[0]).toMatchObject({ navigate: 'job-session', source: 'my-app' });
+  });
+
+  it('a caller without a session id: still delivered, opening the main screen', async () => {
+    const { backend, sent } = fakeBackend();
+    const r = await notifyOp(backend, { sessionId: null, cwd: '/home/u/code/my-app' }, { title: 't', body: 'b' });
+    expect(r.ok).toBe(true);
+    expect(sent[0]).toMatchObject({ navigate: '' });
+    expect((r as { text: string }).text).toContain('opens the main screen');
   });
 
   it('a missing title is refused without notifying; a channel failure is the error', async () => {
@@ -105,7 +118,7 @@ describe('notifyOp', () => {
   });
 
   describe('markYourTurn', () => {
-    const known: Record<string, string> = { presenter: '/s/presenter.jsonl' };
+    const known: Record<string, string> = { presenter: '/s/presenter.jsonl', 'job-session': '/s/job-1.jsonl' };
     function marking(outcome?: NotifyOutcome) {
       const f = fakeBackend(outcome);
       const marks: Array<{ sessionId: string; preview: string }> = [];
@@ -145,13 +158,30 @@ describe('notifyOp', () => {
       expect((r as { details: any }).details.yourTurn).toBeUndefined();
     });
 
-    it('without navigateSessionId nothing is marked, even with markYourTurn: true (and the result says so)', async () => {
+    it('defaults to true without navigateSessionId too: marks the CALLING session (a job session marks itself)', async () => {
+      const { backend, sent, marks } = marking();
+      const r = await notifyOp(backend, caller, { title: 'Price check', body: 'The flight is now 120 EUR.' });
+      expect(r.ok).toBe(true);
+      expect(sent[0]).toMatchObject({ navigate: 'job-session' });
+      expect(marks).toEqual([{ sessionId: 'job-session', preview: 'The flight is now 120 EUR.' }]);
+      expect((r as { details: any }).details.yourTurn).toEqual({ marked: true, sessionFile: '/s/job-1.jsonl' });
+    });
+
+    it('markYourTurn: false opts out without navigateSessionId too', async () => {
       const { backend, marks } = marking();
-      expect((await notifyOp(backend, caller, { title: 't', body: 'b' })).ok).toBe(true);
-      const r = await notifyOp(backend, caller, { title: 't', body: 'b', markYourTurn: true });
+      const r = await notifyOp(backend, caller, { title: 't', body: 'b', markYourTurn: false });
       expect(r.ok).toBe(true);
       expect(marks).toEqual([]);
-      expect((r as { text: string }).text).toContain('markYourTurn needs navigateSessionId');
+    });
+
+    it('a caller without a session id marks nothing (and the result says so)', async () => {
+      const { backend, sent, marks } = marking();
+      const r = await notifyOp(backend, { sessionId: null, cwd: '/x' }, { title: 't', body: 'b' });
+      expect(r.ok).toBe(true);
+      expect(sent).toHaveLength(1);
+      expect(marks).toEqual([]);
+      expect((r as { text: string }).text).toContain('not marked "your turn"');
+      expect((r as { details: any }).details.yourTurn).toMatchObject({ marked: false });
     });
 
     it('an unknown session, a failing mark or a backend that cannot mark: still notified, nothing marked, said in the result', async () => {
@@ -170,10 +200,28 @@ describe('notifyOp', () => {
       expect((r as { text: string }).text).toContain('not marked "your turn"');
     });
 
-    it('a notification that reached no channel marks nothing', async () => {
+    it('a notification that reached no channel is an error, but still marks its tap target (nothing is lost)', async () => {
       const { backend, marks } = marking({ ok: false, error: NO_CHANNEL_ERROR, deliveries: [] });
-      expect(await notifyOp(backend, caller, { title: 't', body: 'b', navigateSessionId: 'presenter' })).toEqual({ ok: false, error: NO_CHANNEL_ERROR });
-      expect(marks).toEqual([]);
+      const r = await notifyOp(backend, caller, { title: 't', body: 'b', navigateSessionId: 'presenter' });
+      expect(r.ok).toBe(false);
+      expect((r as { error: string }).error).toContain(NO_CHANNEL_ERROR);
+      expect((r as { error: string }).error).toContain('marked "your turn"');
+      expect(marks).toEqual([{ sessionId: 'presenter', preview: 'b' }]);
+      // From a job session without navigateSessionId: the job session itself.
+      expect((await notifyOp(backend, caller, { title: 't', body: 'result' })).ok).toBe(false);
+      expect(marks.at(-1)).toEqual({ sessionId: 'job-session', preview: 'result' });
+      // markYourTurn: false, or no session to mark: the plain error.
+      expect(await notifyOp(backend, caller, { title: 't', body: 'b', markYourTurn: false })).toEqual({ ok: false, error: NO_CHANNEL_ERROR });
+      expect(await notifyOp(backend, { sessionId: null, cwd: '/x' }, { title: 't', body: 'b' })).toEqual({ ok: false, error: NO_CHANNEL_ERROR });
+      expect(marks).toHaveLength(2);
+    });
+
+    it('an inline job in the assistant session (jobId given) marks the assistant session', async () => {
+      const { backend, sent, marks } = marking();
+      known['assistant'] = '/s/assistant.jsonl';
+      await notifyOp(backend, { sessionId: 'assistant', cwd: '/home/u/assistant', sessionFile: '/s/assistant.jsonl' }, { title: 'CI', body: 'red', jobId: 'job-ci' });
+      expect(sent[0]).toMatchObject({ navigate: 'assistant', source: 'my-app' });
+      expect(marks).toEqual([{ sessionId: 'assistant', preview: 'red' }]);
     });
   });
 

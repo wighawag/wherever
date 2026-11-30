@@ -53,7 +53,7 @@ Off until you set [`assistantFolder`](#configuration-properties). One long-lived
 - **A folder for memory, a session you can reset.** The assistant lives in a folder you choose, seeded with its own `AGENTS.md`. It writes what it learns there, so you can reset its conversation (Reset in the top bar, or `/new`) without it forgetting who you are.
 - **Schedules that follow you.** Agents can add recurring (cron) or one-shot jobs: a morning briefing, "check this in thirty minutes". Times follow your current timezone, so a reminder moves with you when you travel; a job can also be pinned to a place. Jobs live in `schedule.json` in the assistant folder, so you can read and edit them by hand. Runs missed while the server was down are caught up within a grace window.
 - **Long work in the background.** A job can run *inline* (in the assistant conversation, when it is idle) or *isolated* (at once, in its own fresh session, in parallel).
-- **It reaches you, and only you.** `assistant_notify` sends a push notification to every device you subscribed in the settings, and to a private Telegram bot paired with a one-time code shown in the dashboard. Scheduled work is silent unless it decides to tell you.
+- **It reaches you, and only you.** `assistant_notify` sends a push notification to every device you subscribed in the settings, and to a private Telegram bot paired with a one-time code shown in the dashboard. Scheduled work is silent unless it decides to tell you. Tapping a notification opens the session that holds what it is about, and every notification also waits in 🙋 Needs you.
 - **Talk to it from Telegram.** Messages, photos, albums and documents go to the assistant (images reach the model as images), and files it attaches come back. A message sent while it is working steers the current reply; `stop`, `/new` and `/reset` do what they say. Shell commands (`!`) are refused from Telegram.
 - **Every session can hand off to it.** Any session, in the browser or in a terminal, gets the `assistant_schedule_*`, `assistant_set_timezone` and `assistant_notify` tools.
 
@@ -527,7 +527,7 @@ At start the server logs which file it reads and whether it was found, e.g. `[wh
   The URL you reach this server at (e.g. behind a reverse proxy or on your tailnet), used for the session links the assistant's channels send out.
 
 - **`yourTurn`** (object, optional):
-  A session whose turn you started from the web lists itself under "Your turn" in 🙋 Needs you once it finishes, until you reply, dismiss it (✕), close it or delete it. So does a session an agent's `assistant_notify` points you at (`navigateSessionId`), for example the session a scheduled job started to present its results, unless the call passes `markYourTurn: false`.
+  A session whose turn you started from the web lists itself under "Your turn" in 🙋 Needs you once it finishes, until you reply, dismiss it (✕), close it or delete it. So does the session every `assistant_notify` opens when tapped (the one that sent it, for example a scheduled job's own session holding its result, or the session given as `navigateSessionId`), unless the call passes `markYourTurn: false`, so a notification is never lost when Telegram is not set up.
   - `notify` (boolean, Default: `false`): also send a notification through the assistant's channels (Web Push, Telegram) when such a turn finishes. Needs the assistant to be on.
 
 - **`shipmates`** (object, optional):

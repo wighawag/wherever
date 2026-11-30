@@ -14,8 +14,9 @@
 	 * there; a short one keeps its option chips and answer field here.
 	 *
 	 * Below the questions, "Your turn" (core/your-turn.ts): sessions whose
-	 * web-started run finished and that the human has not replied to yet, with
-	 * the end of their last reply. A tap opens the session; ✕ dismisses it. It
+	 * web-started run finished, or that an assistant notification points at
+	 * (agent-started ones included), and that the human has not replied to yet,
+	 * with the end of their last reply (or the notification). A tap opens the session; ✕ dismisses it. It
 	 * works without shipmates (it is a wherever flag).
 	 */
 	import {
@@ -79,8 +80,8 @@
 	{#if $shipmatesStore.inbox.length === 0 && yourTurn.length === 0}
 		<div class="p-3 text-xs text-brand-text-muted">
 			Nothing needs you right now. Questions sessions raise with
-			<code class="text-brand-blue">human_ask</code>, and sessions that finished
-			a turn you started, show up here.
+			<code class="text-brand-blue">human_ask</code>, sessions that finished a
+			turn you started, and sessions a notification points at, show up here.
 		</div>
 	{:else}
 		{#each $shipmatesStore.inbox as item (item.id)}

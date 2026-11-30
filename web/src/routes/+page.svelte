@@ -634,7 +634,8 @@
 			),
 		),
 	);
-	// "Your turn" (core/your-turn.ts): sessions whose web-started run finished.
+	// "Your turn" (core/your-turn.ts): sessions whose web-started run finished,
+	// or that an assistant notification points at.
 	// Quieter than waiting-for-you: a yellow dot and badge, only when nothing
 	// amber is showing. It needs no shipmates, so Needs you shows for it too.
 	let yourTurnCount = $derived(
