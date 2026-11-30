@@ -1,5 +1,6 @@
-// "Your turn": a session whose run a human started on the web has finished,
-// and the human has not replied or dismissed it yet.
+// "Your turn": a session whose run a human started on the web has finished (or
+// that an `assistant_notify` pointed the human at), and the human has not
+// replied or dismissed it yet.
 //
 // With many sessions running at once, a session that ends its turn with a
 // question in its last message (without `human_ask`) is easy to miss: its dot
@@ -20,8 +21,17 @@
 //   typed in a bridged terminal (no recorded origin) do not mark either. A
 //   synthesized `agent_end` without messages (a CLI bridge that went away) does
 //   not mark.
+// - `assistant_notify` with `navigateSessionId` also MARKS that session
+//   (`markNotified`, unless the call passes `markYourTurn: false`), with the
+//   notification's body as the preview and the call time as `at`: a scheduled
+//   isolated job that starts a session to present its results and notifies
+//   the human pointing at it is a session waiting for the human too, though
+//   no web send started it. Marked by the session FILE the id resolves to (an
+//   unknown id marks nothing). It does not fire the optional push
+//   (`onMarked`): the notification is that push. Without `navigateSessionId`
+//   nothing is marked, even with `markYourTurn: true`.
 // - a later run that is not the human's leaves the mark alone: the human has
-//   still not read the earlier answer.
+//   still not read the earlier answer (or the notified session's results).
 // - it is CLEARED by a human reply (a user message from the web or Telegram,
 //   or an answer to one of its shipmates questions from the web or Telegram:
 //   `ShipmatesService`'s `onHumanAnswered`, since that answer reaches the
@@ -96,6 +106,13 @@ export function previewTail(text: string, max = YOUR_TURN_PREVIEW_CHARS): string
   const flat = text.replace(/\s+/g, ' ').trim();
   if (flat.length <= max) return flat;
   return '…' + flat.slice(flat.length - max + 1).trimStart();
+}
+
+/** The start of a text, whitespace collapsed, suffixed with "…" when cut (a notification says what it is about first). */
+export function previewHead(text: string, max = YOUR_TURN_PREVIEW_CHARS): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (flat.length <= max) return flat;
+  return flat.slice(0, max - 1).trimEnd() + '…';
 }
 
 /** The text of the last assistant message of a run, and whether it was aborted. Null when the run has none. */
@@ -248,6 +265,20 @@ export class YourTurnTracker {
     this.opts.store.mark(file, entry.at, entry.preview);
     this.opts.onChange?.();
     this.opts.onMarked?.(file, entry);
+  }
+
+  /**
+   * `assistant_notify` pointed the human at this session (header): mark it now,
+   * the notification's text as the preview. Re-lists, never pushes (the
+   * notification already did). `sessionFile` must be the RESOLVED file of the
+   * notified session id.
+   */
+  markNotified(sessionFile: string, text: string): YourTurnView {
+    const file = normalizeSessionFile(sessionFile);
+    const entry = { at: this.now(), preview: previewHead(text) };
+    this.opts.store.mark(file, entry.at, entry.preview);
+    this.opts.onChange?.();
+    return entry;
   }
 
   /** The session left the pool for good (deleted): drop its run state too. */

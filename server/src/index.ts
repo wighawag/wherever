@@ -1474,6 +1474,14 @@ async function main(): Promise<void> {
         return job ? { originSessionId: job.originSessionId, originCwd: job.originCwd } : null;
       },
       jobForSession: (sessionFile) => scheduler.jobForSession(sessionFile),
+      // "Your turn" for the notified session (session-your-turn.ts): by the file
+      // its id resolves to (live or on disk, by id only); unknown marks nothing.
+      markYourTurn: async (sessionId, preview) => {
+        const found = await sessionPool.locateSession(sessionId);
+        if (!found) return { ok: false, error: `no session with id "${sessionId}" was found` };
+        yourTurn.markNotified(found.sessionFile, preview);
+        return { ok: true, sessionFile: found.sessionFile };
+      },
     };
   }
   // wherever as a shipmates host (shipmates-service.ts): the attention inbox and

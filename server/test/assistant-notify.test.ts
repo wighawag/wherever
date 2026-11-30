@@ -104,6 +104,79 @@ describe('notifyOp', () => {
     expect(await notifyOp(none.backend, { sessionId: 's', cwd: '/x' }, { title: 't', body: 'b' })).toEqual({ ok: false, error: NO_CHANNEL_ERROR });
   });
 
+  describe('markYourTurn', () => {
+    const known: Record<string, string> = { presenter: '/s/presenter.jsonl' };
+    function marking(outcome?: NotifyOutcome) {
+      const f = fakeBackend(outcome);
+      const marks: Array<{ sessionId: string; preview: string }> = [];
+      f.backend.markYourTurn = async (sessionId, preview) => {
+        if (sessionId === 'boom') throw new Error('disk full');
+        const file = known[sessionId];
+        if (!file) return { ok: false, error: `no session with id "${sessionId}"` };
+        marks.push({ sessionId, preview });
+        return { ok: true, sessionFile: file };
+      };
+      return { ...f, marks };
+    }
+    const caller = { sessionId: 'job-session', cwd: '/home/u/assistant/jobs', sessionFile: '/s/job-1.jsonl' };
+
+    it('defaults to true with navigateSessionId: marks that session with the body as the preview', async () => {
+      const { backend, sent, marks } = marking();
+      const r = await notifyOp(backend, caller, { title: 'Harvest', body: 'Results are ready.', navigateSessionId: 'presenter' });
+      expect(r.ok).toBe(true);
+      expect(sent[0]).toMatchObject({ navigate: 'presenter' });
+      expect(marks).toEqual([{ sessionId: 'presenter', preview: 'Results are ready.' }]);
+      expect((r as { text: string }).text).toContain('marked "your turn"');
+      expect((r as { details: any }).details.yourTurn).toEqual({ marked: true, sessionFile: '/s/presenter.jsonl' });
+    });
+
+    it('an empty body uses the title', async () => {
+      const { backend, marks } = marking();
+      await notifyOp(backend, caller, { title: 'Harvest done', body: '', navigateSessionId: 'presenter' });
+      expect(marks).toEqual([{ sessionId: 'presenter', preview: 'Harvest done' }]);
+    });
+
+    it('markYourTurn: false does not mark', async () => {
+      const { backend, sent, marks } = marking();
+      const r = await notifyOp(backend, caller, { title: 't', body: 'b', navigateSessionId: 'presenter', markYourTurn: false });
+      expect(r.ok).toBe(true);
+      expect(sent).toHaveLength(1);
+      expect(marks).toEqual([]);
+      expect((r as { details: any }).details.yourTurn).toBeUndefined();
+    });
+
+    it('without navigateSessionId nothing is marked, even with markYourTurn: true (and the result says so)', async () => {
+      const { backend, marks } = marking();
+      expect((await notifyOp(backend, caller, { title: 't', body: 'b' })).ok).toBe(true);
+      const r = await notifyOp(backend, caller, { title: 't', body: 'b', markYourTurn: true });
+      expect(r.ok).toBe(true);
+      expect(marks).toEqual([]);
+      expect((r as { text: string }).text).toContain('markYourTurn needs navigateSessionId');
+    });
+
+    it('an unknown session, a failing mark or a backend that cannot mark: still notified, nothing marked, said in the result', async () => {
+      const { backend, sent, marks } = marking();
+      const unknown = await notifyOp(backend, caller, { title: 't', body: 'b', navigateSessionId: 'nope' });
+      expect(unknown.ok).toBe(true);
+      expect((unknown as { text: string }).text).toContain('not marked "your turn": no session with id "nope"');
+      const boom = await notifyOp(backend, caller, { title: 't', body: 'b', navigateSessionId: 'boom' });
+      expect(boom.ok).toBe(true);
+      expect((boom as { text: string }).text).toContain('not marked "your turn": disk full');
+      expect(sent).toHaveLength(2);
+      expect(marks).toEqual([]);
+      const plain = fakeBackend();
+      const r = await notifyOp(plain.backend, caller, { title: 't', body: 'b', navigateSessionId: 'presenter' });
+      expect(r.ok).toBe(true);
+      expect((r as { text: string }).text).toContain('not marked "your turn"');
+    });
+
+    it('a notification that reached no channel marks nothing', async () => {
+      const { backend, marks } = marking({ ok: false, error: NO_CHANNEL_ERROR, deliveries: [] });
+      expect(await notifyOp(backend, caller, { title: 't', body: 'b', navigateSessionId: 'presenter' })).toEqual({ ok: false, error: NO_CHANNEL_ERROR });
+      expect(marks).toEqual([]);
+    });
+  });
+
   describe('attachments', () => {
     let dir: string;
     beforeEach(() => {

@@ -9,6 +9,7 @@ import {
   getYourTurnPath,
   lastAssistantOf,
   parseYourTurn,
+  previewHead,
   previewTail,
 } from '../src/session-your-turn.js';
 import { startHarness, type Harness, type TestClient } from './harness.js';
@@ -116,6 +117,37 @@ describe('YourTurnTracker', () => {
     expect(store.get(F)).toBeUndefined();
   });
 
+  it('markNotified (assistant_notify): marks now with the body, re-lists, never pushes, and clears like any mark', () => {
+    expect(tracker.markNotified(F, 'Your  quota-harvest\nresults are ready.')).toEqual({ at: 42, preview: 'Your quota-harvest results are ready.' });
+    expect(store.get(F)).toEqual({ at: 42, preview: 'Your quota-harvest results are ready.' });
+    expect(changes).toBe(1);
+    // The notification is the push: the optional "your turn" push does not fire.
+    expect(marked).toEqual([]);
+    expect(new YourTurnStore().get(F)?.preview).toBe('Your quota-harvest results are ready.');
+    // A later run that is not the human's (the session presenting, a shipmates wake, a job) leaves it.
+    run('schedule:j1', reply('presented'));
+    run(null, reply('woke'));
+    expect(store.get(F)?.preview).toBe('Your quota-harvest results are ready.');
+    // A human reply clears it.
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, user, 'none');
+    expect(store.get(F)).toBeUndefined();
+    // So does forget (delete), and the store's clear (the X, close, an answered question).
+    tracker.markNotified(F, 'again');
+    tracker.forget(F);
+    expect(store.get(F)).toBeUndefined();
+    tracker.markNotified(F, 'again');
+    expect(store.clear([F])).toBe(true);
+  });
+
+  it('markNotified keeps the START of a long body', () => {
+    const body = 'Results: ' + 'x'.repeat(600);
+    const p = tracker.markNotified(F, body).preview;
+    expect(p.startsWith('Results: ')).toBe(true);
+    expect(p.endsWith('…')).toBe(true);
+    expect(p.length).toBeLessThanOrEqual(280);
+  });
+
   it('forget drops the mark', () => {
     run('none');
     tracker.forget(F);
@@ -139,6 +171,13 @@ describe('helpers', () => {
     expect(p.startsWith('…')).toBe(true);
     expect(p.endsWith('Do you want me to retry?')).toBe(true);
     expect(p.length).toBeLessThanOrEqual(40);
+  });
+
+  it('previewHead keeps the start, where a notification says what it is about', () => {
+    expect(previewHead('a  b\n\nc')).toBe('a b c');
+    const p = previewHead('Done: ' + 'y'.repeat(100), 20);
+    expect(p).toBe('Done: ' + 'y'.repeat(13) + '…');
+    expect(p.length).toBe(20);
   });
 
   it('lastAssistantOf reads the last assistant text and its abort', () => {
