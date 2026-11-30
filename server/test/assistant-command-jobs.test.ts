@@ -14,6 +14,7 @@ import {
 import type { ChannelNotification, NotifyOutcome } from '../src/assistant-channels.ts';
 import { RUNNING_MARKER, commandRunDir, type CommandRunHandle, type CommandRunOptions } from '../src/command-job-runner.ts';
 import { spawn } from 'node:child_process';
+import { readBootId, readProcessStartTime } from '../src/assistant-folder.ts';
 
 /**
  * Scheduled COMMAND jobs (ADR 0028): validation of `type: "command"` entries,
@@ -263,13 +264,45 @@ describe('AssistantScheduler: command jobs', () => {
     });
     const dir = commandRunDir(stateDir, 'qh/tick');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, RUNNING_MARKER), JSON.stringify({ jobId: 'qh/tick', pid: orphan.pid, scheduledFor: '2026-06-01T09:30:00.000Z' }));
+    fs.writeFileSync(
+      path.join(dir, RUNNING_MARKER),
+      JSON.stringify({ jobId: 'qh/tick', pid: orphan.pid, scheduledFor: '2026-06-01T09:30:00.000Z', bootId: readBootId(), startTime: readProcessStartTime(orphan.pid!) }),
+    );
     const exited = new Promise((r) => orphan.once('exit', r));
     await scheduler.start();
     await exited;
     expect(fs.existsSync(path.join(dir, RUNNING_MARKER))).toBe(false);
     expect(runLog(stateDir)).toEqual([
       expect.objectContaining({ jobId: 'qh/tick', outcome: 'failed', mode: 'command', scheduledFor: '2026-06-01T09:30:00.000Z', error: 'the server stopped while it ran; killed at restart' }),
+    ]);
+  });
+
+  it('a marker whose pid cannot be proven to be that run (other start time, pid 1, another boot) is never signalled', async () => {
+    const { scheduler, stateDir } = setup({ jobs: [] });
+    const bystander = spawn('/bin/sh', ['-c', 'sleep 30'], { detached: true, stdio: 'ignore' });
+    cleanups.push(() => {
+      try {
+        process.kill(-bystander.pid!, 'SIGKILL');
+      } catch {}
+    });
+    const markers = [
+      { jobId: 'reused', pid: bystander.pid, bootId: readBootId(), startTime: 'not-its-start-time' },
+      { jobId: 'otherboot', pid: bystander.pid, bootId: 'another-boot', startTime: readProcessStartTime(bystander.pid!) },
+      { jobId: 'pid1', pid: 1, bootId: readBootId(), startTime: readProcessStartTime(1) },
+    ];
+    for (const m of markers) {
+      const dir = commandRunDir(stateDir, m.jobId);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, RUNNING_MARKER), JSON.stringify({ ...m, scheduledFor: '2026-06-01T09:30:00.000Z' }));
+    }
+    await scheduler.start();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(bystander.exitCode).toBe(null);
+    expect(bystander.signalCode).toBe(null);
+    expect(runLog(stateDir).map((e) => [e.jobId, e.outcome, e.error]).sort()).toEqual([
+      ['otherboot', 'failed', 'the server stopped while it ran'],
+      ['pid1', 'failed', 'the server stopped while it ran'],
+      ['reused', 'failed', 'the server stopped while it ran'],
     ]);
   });
 

@@ -21,6 +21,7 @@ import {
   type ValidatedSchedule,
 } from './assistant-schedule.js';
 import type { ChannelNotification, NotifyOutcome } from './assistant-channels.js';
+import { readBootId, readProcessStartTime } from './assistant-folder.js';
 import {
   DEFAULT_KILL_GRACE_MS,
   DEFAULT_MAX_OUTPUT_BYTES,
@@ -329,10 +330,12 @@ export class AssistantScheduler {
    * A server that died mid-run (crash, SIGKILL, OOM) leaves the command's
    * process group running, detached, and its run marker behind. At start, kill
    * every such group (SIGTERM, SIGKILL after the grace) and record the run
-   * `failed`, so a job never runs twice at once across a restart. A marker from
-   * another boot is only removed (its pid means nothing now). A live process
-   * group id cannot be reused by the kernel, so a group still alive under the
-   * recorded id is that run's.
+   * `failed`, so a job never runs twice at once across a restart. The pid is
+   * only trusted when it is provably still that run's shell: same boot (the
+   * boot id) AND the same process start time as recorded at spawn. Anything
+   * else (another boot, the shell gone, a reused pid, no way to tell on this
+   * platform, a malformed pid) is NEVER signalled: the marker is removed and
+   * the run recorded `failed` all the same.
    */
   private reapOrphanedCommands(): void {
     const root = path.join(this.stateDir, 'command-runs');
@@ -342,10 +345,10 @@ export class AssistantScheduler {
     } catch {
       return;
     }
-    const bootId = currentBootId();
+    const bootId = readBootId();
     for (const d of dirs) {
       const marker = path.join(root, d, RUNNING_MARKER);
-      let m: { jobId?: unknown; pid?: unknown; scheduledFor?: unknown; bootId?: unknown };
+      let m: { jobId?: unknown; pid?: unknown; scheduledFor?: unknown; bootId?: unknown; startTime?: unknown };
       try {
         m = JSON.parse(fs.readFileSync(marker, 'utf8'));
       } catch {
@@ -354,11 +357,17 @@ export class AssistantScheduler {
       try {
         fs.rmSync(marker, { force: true });
       } catch {}
-      if (typeof m.jobId !== 'string' || typeof m.pid !== 'number' || typeof m.scheduledFor !== 'string') continue;
-      const sameBoot = !bootId || !m.bootId || m.bootId === bootId;
-      const alive = sameBoot && groupAlive(m.pid);
+      if (typeof m.jobId !== 'string' || typeof m.scheduledFor !== 'string') continue;
+      const pid = typeof m.pid === 'number' && Number.isInteger(m.pid) && m.pid > 1 ? m.pid : null;
+      const provablyOurs =
+        pid !== null &&
+        !!bootId &&
+        m.bootId === bootId &&
+        typeof m.startTime === 'string' &&
+        readProcessStartTime(pid) === m.startTime;
+      const alive = provablyOurs && groupAlive(pid);
       if (alive) {
-        const pgid = m.pid;
+        const pgid = pid!;
         console.warn(`[wherever] assistant scheduler: command job "${m.jobId}" was still running from before the restart (process group ${pgid}); stopping it`);
         try {
           process.kill(-pgid, 'SIGTERM');
@@ -682,7 +691,10 @@ export class AssistantScheduler {
     if (handle.pid !== undefined) {
       try {
         fs.mkdirSync(path.dirname(marker), { recursive: true });
-        fs.writeFileSync(marker, JSON.stringify({ jobId: job.id, pid: handle.pid, scheduledFor: scheduledIso, bootId: currentBootId() }) + '\n');
+        fs.writeFileSync(
+          marker,
+          JSON.stringify({ jobId: job.id, pid: handle.pid, scheduledFor: scheduledIso, bootId: readBootId(), startTime: readProcessStartTime(handle.pid) }) + '\n',
+        );
       } catch {}
     }
     const task = handle.done
@@ -926,15 +938,6 @@ export function formatScheduledPrompt(job: ScheduleJob): string {
   if (job.originCwd) context.push(`from ${job.originCwd}`);
   if (job.originSessionId) context.push(`session ${job.originSessionId}`);
   return `[schedule:${job.name}]${context.length > 0 ? ` (${context.join(', ')})` : ''} ${prompt}`;
-}
-
-/** This boot's id (Linux), so a run marker from before a reboot is never taken for a live run; null elsewhere. */
-function currentBootId(): string | null {
-  try {
-    return fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() || null;
-  } catch {
-    return null;
-  }
 }
 
 /** Why a command run is a failure, in words (the run log's `error`, the notification body). */
