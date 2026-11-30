@@ -113,6 +113,9 @@ export interface ValidatedSchedule {
   fileError: string | null;
 }
 
+/** Job ids starting with this are presenting runs (ADR 0029), never `schedule.json` entries. */
+export const PRESENT_JOB_ID_PREFIX = 'present-';
+
 const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
 
 /** Validate one raw entry. Returns the job or the list of problems. */
@@ -121,6 +124,7 @@ export function validateJob(raw: unknown): { ok: true; job: ScheduleJob; cron?: 
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, errors: ['entry is not an object'] };
   const r = raw as Record<string, unknown>;
   if (!isNonEmptyString(r.id)) errors.push('"id" must be a non-empty string');
+  else if (r.id.startsWith(PRESENT_JOB_ID_PREFIX)) errors.push(`"id" must not start with "${PRESENT_JOB_ID_PREFIX}" (reserved for presenting runs, ADR 0029)`);
   if (!isNonEmptyString(r.name)) errors.push('"name" must be a non-empty string');
   const isCommand = r.type === 'command';
   if (r.type !== undefined && r.type !== 'prompt' && r.type !== 'command') errors.push('"type" must be "prompt" or "command"');
@@ -271,6 +275,10 @@ export interface RunEntry {
   outputTail?: string;
   /** Command job completion: the file holding its full output. */
   logFile?: string;
+  /** Presenting run (ADR 0029): the requesting process's folder. */
+  originCwd?: string;
+  /** Presenting run (ADR 0029): the scheduled job the notification was about. */
+  originJobId?: string;
 }
 
 /**

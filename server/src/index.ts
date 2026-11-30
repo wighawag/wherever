@@ -1519,9 +1519,12 @@ async function main(): Promise<void> {
       notify: (n) => dispatcher.notify(n),
       jobOrigin: (jobId) => {
         const job = scheduler.store.read().valid.find((v) => v.job.id === jobId)?.job;
-        return job ? { originSessionId: job.originSessionId, originCwd: job.originCwd } : null;
+        // A presenting run (ADR 0029) has no schedule entry: its run-log origin.
+        return job ? { originSessionId: job.originSessionId, originCwd: job.originCwd } : scheduler.presentOrigin(jobId);
       },
       jobForSession: (sessionFile) => scheduler.jobForSession(sessionFile),
+      // A notification's `present` (ADR 0029): a fresh session presenting it.
+      present: (req) => scheduler.present(req),
       // "Your turn" for the notified session (session-your-turn.ts): by the file
       // its id resolves to (live or on disk, by id only); unknown marks nothing.
       markYourTurn: async (sessionId, preview) => {

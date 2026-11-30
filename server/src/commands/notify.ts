@@ -31,6 +31,10 @@ Options:
   --session ID       Session a tap opens (also marked "your turn" in Needs you).
   --job ID           The scheduled job this is about (default: $WHEREVER_JOB_ID).
   --attach PATH      Send a file with it (Telegram). Repeatable.
+  --present TEXT     Also start an assistant session that presents this news,
+                     with TEXT as its brief; the tap opens that session.
+                     @FILE reads the brief from a file. With --session,
+                     that session is the tap target if it cannot start.
   --socket PATH      The server's notify socket (default: $WHEREVER_NOTIFY_SOCKET,
                      else <state dir>/notify.sock).
   --url URL          Post to <URL>/assistant/notify instead (needs the token).
@@ -65,6 +69,7 @@ interface Parsed {
   body?: string;
   session?: string;
   job?: string;
+  present?: string;
   attach: string[];
   socket?: string;
   url?: string;
@@ -78,6 +83,7 @@ function parse(argv: string[]): { ok: true; p: Parsed } | { ok: false; error: st
     '--body': 'body',
     '--session': 'session',
     '--job': 'job',
+    '--present': 'present',
     '--attach': 'attach',
     '--socket': 'socket',
     '--url': 'url',
@@ -123,6 +129,19 @@ export async function runNotifyCommand(argv: string[], deps: NotifyCliDeps): Pro
   const exists = deps.exists ?? ((f: string) => fs.existsSync(f));
   const readFile = deps.readFile ?? ((f: string) => fs.readFileSync(f, 'utf8'));
 
+  let presentPrompt: string | undefined;
+  if (p.present !== undefined) {
+    try {
+      presentPrompt = p.present.startsWith('@') ? readFile(path.resolve(deps.cwd, p.present.slice(1))) : p.present;
+    } catch (err) {
+      deps.stderr(`wherever notify: --present: ${(err as Error).message}\n`);
+      return 2;
+    }
+    if (!presentPrompt.trim()) {
+      deps.stderr(`wherever notify: --present needs a non-empty brief\n`);
+      return 2;
+    }
+  }
   const jobId = p.job ?? (deps.env.WHEREVER_JOB_ID || undefined);
   const payload: Record<string, unknown> = {
     title: p.title,
@@ -130,6 +149,7 @@ export async function runNotifyCommand(argv: string[], deps: NotifyCliDeps): Pro
     cwd: path.resolve(deps.cwd),
     ...(p.session ? { navigateSessionId: p.session } : {}),
     ...(jobId ? { jobId } : {}),
+    ...(presentPrompt !== undefined ? { present: { prompt: presentPrompt } } : {}),
     ...(p.attach.length ? { attachments: p.attach.map((a) => path.resolve(deps.cwd, a)) } : {}),
   };
 
@@ -166,6 +186,18 @@ export async function runNotifyCommand(argv: string[], deps: NotifyCliDeps): Pro
     const where = target.kind === 'socket' ? target.socketPath : target.url;
     deps.stderr(`wherever notify: could not reach the server at ${where}: ${(err as Error).message}\n`);
     return 1;
+  }
+  const presented = res.json.present as { ok?: unknown; error?: unknown; sessionId?: unknown } | undefined;
+  if (presentPrompt !== undefined) {
+    if (presented?.ok === true) {
+      // Also on a failed delivery: the session exists (and waits in Needs you), so a retry would start a second one.
+      if (res.status !== 200) deps.stderr(`wherever notify: presenting session ${String(presented.sessionId)} started, but the notification was not delivered\n`);
+    } else if (typeof presented?.error === 'string') {
+      deps.stderr(`wherever notify: no presenting session: ${presented.error}\n`);
+    } else if (res.status === 200 || res.status === 502) {
+      // Delivered (or tried) with no `present` in the answer: a server that ignores it.
+      deps.stderr(`wherever notify: no presenting session: this server does not know "present" (too old?)\n`);
+    }
   }
   if (res.status === 200 && res.json.ok === true) {
     deps.stdout(`${typeof res.json.text === 'string' ? res.json.text : 'Notified.'}\n`);

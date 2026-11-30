@@ -133,6 +133,8 @@ wherever notify --title "CI is red" --body "main fails since 10:12"
 
 `wherever notify` reaches the server through `notify.sock` in its state dir (only the same user can connect; it exists while the assistant is active). It finds it with `--socket`, else `WHEREVER_NOTIFY_SOCKET` (set for every command job), else `<state dir>/notify.sock` (`WHEREVER_STATE_DIR`, else `WHEREVER_CONFIG_DIR`, else `~/.wherever`). Other options: `--body -` reads the body from stdin, `--session ID` makes a tap open that session (and marks it in Needs you), `--attach PATH` sends a file to Telegram, and `--url URL --token VALUE|@FILE` posts to `POST /assistant/notify` instead (only on a server with a token). Without the CLI, any program can POST `{"title": "...", "body": "..."}` to the socket, e.g. `curl --unix-socket "$WHEREVER_NOTIFY_SOCKET" -d '{"title":"hi"}' http://localhost/`. Exit codes: 0 delivered, 1 not delivered, 2 usage error.
 
+When the news deserves a proper read, add `--present "brief"` (or `"present": {"prompt": "..."}` in the JSON): wherever starts an assistant session that presents the news, following your brief, and the notification opens it. A plain notification costs no model turn; one with `--present` costs one.
+
 Install options:
 
 - `--system` — Install a system-wide service instead of a per-user one (Linux only, requires root).

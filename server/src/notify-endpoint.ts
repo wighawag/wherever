@@ -42,6 +42,19 @@ export interface NotifyResponse {
 
 const SESSION_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 
+/** The longest `present.prompt` accepted (characters). */
+export const MAX_PRESENT_PROMPT_CHARS = 16_000;
+
+/** Validate `present` (ADR 0029): absent, or `{ prompt: <non-empty string> }`. */
+function parsePresent(raw: unknown): { ok: true; prompt: string | null } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true, prompt: null };
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: '"present" must be an object { "prompt": "..." }' };
+  const p = (raw as Record<string, unknown>).prompt;
+  if (typeof p !== 'string' || !p.trim()) return { ok: false, error: '"present.prompt" must be a non-empty string' };
+  if (p.length > MAX_PRESENT_PROMPT_CHARS) return { ok: false, error: `"present.prompt" is longer than ${MAX_PRESENT_PROMPT_CHARS} characters` };
+  return { ok: true, prompt: p.trim() };
+}
+
 /** Validate a notify request body and deliver it. Never throws. */
 export async function handleNotifyRequest(deps: NotifyRequestDeps, raw: unknown): Promise<NotifyResponse> {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return bad('the body must be a JSON object');
@@ -55,6 +68,8 @@ export async function handleNotifyRequest(deps: NotifyRequestDeps, raw: unknown)
     if (v !== undefined && (typeof v !== 'string' || !SESSION_ID.test(v) || v.includes('..'))) return bad(`"${k}" is not a valid id`);
   }
   if (b.markYourTurn !== undefined && typeof b.markYourTurn !== 'boolean') return bad('"markYourTurn" must be true or false');
+  const present = parsePresent(b.present);
+  if (!present.ok) return bad(present.error);
   const cwd = (b.cwd as string | undefined) ?? deps.assistantFolder;
   const files = notifyAttachments(cwd, b.attachments);
   if (!files.ok) return bad(files.error);
@@ -66,19 +81,49 @@ export async function handleNotifyRequest(deps: NotifyRequestDeps, raw: unknown)
     return { status: 503, json: { ok: false, error: (err as Error).message } };
   }
   if (!access.ok) return { status: 503, json: { ok: false, error: access.error } };
+  // `present` (ADR 0029): start the presenting session FIRST, so the
+  // notification can open it; if it cannot start, deliver the notification plain
+  // (opening `navigateSessionId` when given: the fallback tap target).
+  let presented: { ok: true; jobId: string; sessionId: string } | { ok: false; error: string } | null = null;
+  if (present.prompt !== null) {
+    const backend = access.backend;
+    if (!backend.present) {
+      presented = { ok: false, error: 'this server cannot start presenting sessions' };
+    } else {
+      try {
+        const r = await backend.present({
+          title,
+          body: typeof b.body === 'string' ? b.body.trim() : '',
+          prompt: present.prompt,
+          cwd,
+          ...(typeof b.jobId === 'string' ? { jobId: b.jobId } : {}),
+        });
+        presented = r.ok ? { ok: true, jobId: r.jobId, sessionId: r.sessionId } : { ok: false, error: r.error };
+      } catch (err) {
+        presented = { ok: false, error: (err as Error).message };
+      }
+    }
+  }
+  const navigateSessionId = presented?.ok ? presented.sessionId : b.navigateSessionId;
+  const presentJson = presented ? { present: presented } : {};
+  const presentText = !presented
+    ? ''
+    : presented.ok
+      ? ` Presenting session ${presented.sessionId} started (run ${presented.jobId}).`
+      : ` No presenting session: ${presented.error}; the notification was sent plain.`;
   try {
     const r = await notifyOp(access.backend, { sessionId: null, cwd, sessionFile: null }, {
       title,
       body: b.body,
-      navigateSessionId: b.navigateSessionId,
+      navigateSessionId,
       jobId: b.jobId,
-      markYourTurn: b.markYourTurn ?? (b.navigateSessionId !== undefined),
+      markYourTurn: b.markYourTurn ?? (navigateSessionId !== undefined),
       attachments: b.attachments,
     });
-    if (!r.ok) return { status: 502, json: { ok: false, error: r.error } };
-    return { status: 200, json: { ok: true, text: r.text, details: r.details as Record<string, unknown> } };
+    if (!r.ok) return { status: 502, json: { ok: false, error: r.error + presentText, ...presentJson } };
+    return { status: 200, json: { ok: true, text: r.text + presentText, details: r.details as Record<string, unknown>, ...presentJson } };
   } catch (err) {
-    return { status: 500, json: { ok: false, error: (err as Error).message } };
+    return { status: 500, json: { ok: false, error: (err as Error).message + presentText, ...presentJson } };
   }
 }
 

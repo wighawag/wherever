@@ -197,6 +197,7 @@ describe('seedAssistantFolder', () => {
     }
     expect(ASSISTANT_JOBS_AGENTS_MD).toContain('../memory/');
     expect(ASSISTANT_JOBS_AGENTS_MD).toContain('assistant_notify');
+    expect(ASSISTANT_JOBS_AGENTS_MD).toContain('[present]');
   });
 });
 

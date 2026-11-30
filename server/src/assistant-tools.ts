@@ -3,7 +3,7 @@ import { Type } from 'typebox';
 import type { BeforeAgentStartEvent, ExtensionAPI, InlineExtension, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { isValidTimeZone } from './assistant-cron.js';
 import { ScheduleFileError, ScheduleValidationError, isCommandJob, type CommandNotifyOn, type JobMode, type ScheduleJob } from './assistant-schedule.js';
-import type { ListedJob, ScheduleListing } from './assistant-scheduler.js';
+import type { ListedJob, PresentRequest, PresentResult, ScheduleListing } from './assistant-scheduler.js';
 import type { ChannelFile, ChannelNotification, NotifyOutcome } from './assistant-channels.js';
 import { resolveAttachPath } from './attach-file-tool.js';
 import { canonicalPath } from './assistant-folder.js';
@@ -98,6 +98,12 @@ export interface AssistantNotifyBackend {
    * a backend that cannot mark (nothing is marked then).
    */
   markYourTurn?(sessionId: string, preview: string): Promise<{ ok: true; sessionFile: string } | { ok: false; error: string }>;
+  /**
+   * Start a session presenting a notification (ADR 0029, the scheduler's
+   * `present`). Used only by the notify endpoint's `present` field. Absent on a
+   * backend that cannot (the notification is then delivered plain).
+   */
+  present?(req: PresentRequest): Promise<PresentResult>;
 }
 
 export type AssistantNotifyAccess = { ok: true; backend: AssistantNotifyBackend } | { ok: false; error: string };
