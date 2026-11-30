@@ -19,9 +19,14 @@ export function isAgentSession(s: {startedBy?: string}): boolean {
  * `/sessions` intends, a folder you can start a session in) and drops one whose
  * sessions were all agent-started; the agent list drops every folder without an
  * agent session.
+ *
+ * Folders come back ordered by that audience's newest session (`modified`),
+ * not by the server's order, which counts every session: otherwise a folder
+ * would rise in the human list because an agent session in it was active, and
+ * the other way round. An empty folder sorts last; ties keep the given order.
  */
 export function foldersForAudience<
-	S extends {startedBy?: string},
+	S extends {startedBy?: string; modified?: string},
 	F extends {sessions: S[]},
 >(folders: F[], audience: SessionAudience): F[] {
 	const agent = audience === 'agent';
@@ -34,7 +39,15 @@ export function foldersForAudience<
 			out.push({...f, sessions});
 		}
 	}
-	return out;
+	const newest = (f: F) => {
+		let best = '';
+		for (const s of f.sessions)
+			if ((s.modified ?? '') > best) best = s.modified ?? '';
+		return best;
+	};
+	const keyed = out.map((f, i) => ({f, i, t: newest(f)}));
+	keyed.sort((a, b) => b.t.localeCompare(a.t) || a.i - b.i);
+	return keyed.map((k) => k.f);
 }
 
 /**
