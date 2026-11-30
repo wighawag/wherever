@@ -268,6 +268,59 @@ describe('assistant_notify and Web Push (real server)', () => {
     }
   }, 180_000);
 
+  it('notify with navigateSessionId marks that session "your turn" (body as preview); an unknown id marks nothing', async () => {
+    const root = tmp();
+    const push = await fakePushService();
+    const h = await boot(root, 'mark', { assistantFolder: path.join(root, 'assistant') });
+    await fetch(`http://127.0.0.1:${h.port}/push/vapid-public-key`);
+    expect((await post(h.port, '/push/subscription', device(`${push.base}/ok/phone`).subscription)).status).toBe(200);
+    const listed = async (sessionFile: string) => {
+      const r = await (await fetch(`http://127.0.0.1:${h.port}/sessions`)).json();
+      for (const f of r.folders) for (const s of f.sessions) if (s.path === sessionFile) return s;
+      return undefined;
+    };
+
+    const web = await client(h);
+    const presenterCwd = path.join(web.workspace, 'presenter');
+    fs.mkdirSync(presenterCwd, { recursive: true });
+    // The presenter on its own client (a client sends to the session it has open).
+    const other = await client(h);
+    const presenter = await newSession(other, presenterCwd);
+    await turn(h, other, presenter.sessionId, 'hello', 'hi');
+    // Its own web turn marked it: dismiss that, so only the notify marks it below.
+    expect((await post(h.port, '/sessions/your-turn', { sessionFile: presenter.sessionFile })).status).toBe(200);
+    expect((await listed(presenter.sessionFile))?.yourTurn).toBeUndefined();
+
+    const coding = await newSession(web, web.workspace);
+    const reqs = await toolTurn(
+      h,
+      web,
+      coding.sessionId,
+      'assistant_notify',
+      { title: 'Harvest', body: 'The results are ready.', navigateSessionId: presenter.sessionId },
+      'told you',
+    );
+    expect(JSON.stringify(reqs[1]!.messages)).toContain('marked \\"your turn\\"');
+    const mark = (await listed(presenter.sessionFile))?.yourTurn;
+    expect(mark?.preview).toBe('The results are ready.');
+    expect(typeof mark?.at).toBe('number');
+
+    // An unknown session id: still notified, nothing marked, no crash.
+    const unknown = await toolTurn(
+      h,
+      web,
+      coding.sessionId,
+      'assistant_notify',
+      { title: 'x', body: 'y', navigateSessionId: 'no-such-session-id' },
+      'told you again',
+    );
+    expect(JSON.stringify(unknown[1]!.messages)).toContain('not marked');
+
+    // A human reply in the marked session clears it (and its own web turn marks it again, with its reply).
+    await turn(h, other, presenter.sessionId, 'thanks', 'You are welcome.');
+    expect((await listed(presenter.sessionFile))?.yourTurn?.preview).toBe('You are welcome.');
+  }, 120_000);
+
   it('POST /push/test: the settings test notification goes through the notify path, opening the device session or the main screen', async () => {
     const root = tmp();
     const folder = path.join(root, 'assistant');

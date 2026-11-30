@@ -91,6 +91,13 @@ export interface AssistantNotifyBackend {
   jobOrigin(jobId: string): JobOrigin | null;
   /** The job an isolated job session was started for (the scheduler's job mapping), or null. */
   jobForSession(sessionFile: string): string | null;
+  /**
+   * Mark the session with id `sessionId` "your turn" (session-your-turn.ts,
+   * `YourTurnTracker.markNotified`), by the session FILE the id resolves to; an
+   * id that resolves to no session is `ok: false` and marks nothing. Absent on
+   * a backend that cannot mark (nothing is marked then).
+   */
+  markYourTurn?(sessionId: string, preview: string): Promise<{ ok: true; sessionFile: string } | { ok: false; error: string }>;
 }
 
 export type AssistantNotifyAccess = { ok: true; backend: AssistantNotifyBackend } | { ok: false; error: string };
@@ -384,6 +391,29 @@ function describeFileOutcomes(outcome: NotifyOutcome, files: ChannelFile[]): str
     .join('');
 }
 
+/**
+ * The "your turn" mark of a delivered `assistant_notify` (`markYourTurn`): only
+ * with `navigateSessionId`, by the session file it resolves to. Never fails the
+ * notify (it was delivered): a session that is not found, or a mark that
+ * throws, is reported in the result instead.
+ */
+async function markNotifiedSession(
+  backend: AssistantNotifyBackend,
+  sessionId: string | undefined,
+  preview: string,
+): Promise<{ text: string; details: { marked: boolean; sessionFile?: string; error?: string } }> {
+  const notMarked = (error: string) => ({ text: `Session not marked "your turn": ${error}.`, details: { marked: false, error } });
+  if (!sessionId) return notMarked('markYourTurn needs navigateSessionId (the session to mark)');
+  if (!backend.markYourTurn) return notMarked('this server cannot mark sessions');
+  try {
+    const r = await backend.markYourTurn(sessionId, preview);
+    if (!r.ok) return notMarked(r.error);
+    return { text: `Session ${sessionId} is marked "your turn" in Needs you until the user replies or dismisses it.`, details: { marked: true, sessionFile: r.sessionFile } };
+  } catch (err) {
+    return notMarked(errorOf(err));
+  }
+}
+
 /** `assistant_notify`: deliver to every channel at once, with the tap target per `resolveNotifyTarget`. */
 export async function notifyOp(backend: AssistantNotifyBackend, caller: AssistantToolCaller, args: unknown): Promise<OpResult> {
   const a = (args ?? {}) as Record<string, unknown>;
@@ -395,6 +425,8 @@ export async function notifyOp(backend: AssistantNotifyBackend, caller: Assistan
   const files = attachments.files;
   const navigateSessionId = str(a.navigateSessionId)?.trim() || undefined;
   const jobId = str(a.jobId)?.trim() || undefined;
+  // Default: mark exactly when the notification points at a given session.
+  const markYourTurn = typeof a.markYourTurn === 'boolean' ? a.markYourTurn : navigateSessionId !== undefined;
   let callerJobId: string | null = null;
   try {
     callerJobId = caller.sessionFile ? backend.jobForSession(caller.sessionFile) : null;
@@ -423,13 +455,15 @@ export async function notifyOp(backend: AssistantNotifyBackend, caller: Assistan
     .map((d) => `${d.channel}${d.result.ok && d.result.detail ? ` (${d.result.detail})` : ''}`);
   const failed = outcome.deliveries.filter((d) => !d.result.ok).map((d) => `${d.channel}: ${d.result.ok ? '' : d.result.error}`);
   const unknownJob = jobId && !target.job ? ` (no job "${jobId}" was found, so it opens this session)` : '';
+  const mark = markYourTurn ? await markNotifiedSession(backend, navigateSessionId, body || title) : null;
   return {
     ok: true,
     text:
       `Notified the user via ${reached.join(', ')}; tapping it opens session ${target.sessionId}${unknownJob}.` +
       (failed.length > 0 ? ` Not delivered on: ${failed.join('; ')}.` : '') +
-      describeFileOutcomes(outcome, files),
-    details: { target, source, deliveries: outcome.deliveries },
+      describeFileOutcomes(outcome, files) +
+      (mark ? ` ${mark.text}` : ''),
+    details: { target, source, deliveries: outcome.deliveries, ...(mark ? { yourTurn: mark.details } : {}) },
   };
 }
 
@@ -611,6 +645,12 @@ export function createNotifyTool(access: () => AssistantNotifyAccess, caller: ()
       body: Type.String({ description: 'The message itself: one or two sentences the user can act on.' }),
       navigateSessionId: Type.Optional(Type.String({ description: 'The session id a tap should open (default: see the description).' })),
       jobId: Type.Optional(Type.String({ description: 'The scheduled job this is about; a tap then opens the session that scheduled it.' })),
+      markYourTurn: Type.Optional(
+        Type.Boolean({
+          description:
+            'Also mark the navigateSessionId session "your turn" in Needs you (default: true when navigateSessionId is given). Without navigateSessionId nothing is marked.',
+        }),
+      ),
       attachments: Type.Optional(
         Type.Array(Type.String(), {
           description: 'Files to send with the notification: paths relative to the working directory, or absolute (as attach_file takes them).',

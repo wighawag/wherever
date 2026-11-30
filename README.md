@@ -527,7 +527,7 @@ At start the server logs which file it reads and whether it was found, e.g. `[wh
   The URL you reach this server at (e.g. behind a reverse proxy or on your tailnet), used for the session links the assistant's channels send out.
 
 - **`yourTurn`** (object, optional):
-  A session whose turn you started from the web lists itself under "Your turn" in 🙋 Needs you once it finishes, until you reply, dismiss it (✕), close it or delete it.
+  A session whose turn you started from the web lists itself under "Your turn" in 🙋 Needs you once it finishes, until you reply, dismiss it (✕), close it or delete it. So does a session an agent's `assistant_notify` points you at (`navigateSessionId`), for example the session a scheduled job started to present its results, unless the call passes `markYourTurn: false`.
   - `notify` (boolean, Default: `false`): also send a notification through the assistant's channels (Web Push, Telegram) when such a turn finishes. Needs the assistant to be on.
 
 - **`shipmates`** (object, optional):
