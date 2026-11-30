@@ -1,7 +1,10 @@
 /**
  * "Your turn" (server/src/session-your-turn.ts): a session whose run the human
- * started on the web has finished, and they have not replied, dismissed it
- * (✕ in Needs you), closed it or deleted it since. Quieter than "waiting for
+ * started on the web has finished, or that an `assistant_notify` opens when
+ * tapped (every notification marks it by default), and they have not replied,
+ * dismissed it (✕ in Needs you), closed it or deleted it since. Agent-started
+ * sessions (🤖: isolated jobs, spawns) are listed too: Needs you reads every
+ * listed session, not the audience-filtered lists. Quieter than "waiting for
  * you" (a yellow dot, not the amber halo): the session did not ask through
  * shipmates, it only ended its turn, often with a question in its last reply.
  *

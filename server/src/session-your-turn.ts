@@ -21,15 +21,18 @@
 //   typed in a bridged terminal (no recorded origin) do not mark either. A
 //   synthesized `agent_end` without messages (a CLI bridge that went away) does
 //   not mark.
-// - `assistant_notify` with `navigateSessionId` also MARKS that session
-//   (`markNotified`, unless the call passes `markYourTurn: false`), with the
-//   notification's body as the preview and the call time as `at`: a scheduled
-//   isolated job that starts a session to present its results and notifies
-//   the human pointing at it is a session waiting for the human too, though
-//   no web send started it. Marked by the session FILE the id resolves to (an
-//   unknown id marks nothing). It does not fire the optional push
-//   (`onMarked`): the notification is that push. Without `navigateSessionId`
-//   nothing is marked, even with `markYourTurn: true`.
+// - every `assistant_notify` (even one no channel delivered) also MARKS the session its tap opens
+//   (`markNotified`, unless the call passes `markYourTurn: false`):
+//   `navigateSessionId` when given, else the calling session (for an isolated
+//   scheduled job, the job's own session, which holds the result). The
+//   notification's body is the preview and the call time is `at`. A session
+//   an agent pointed the human at is waiting for the human too, though no web
+//   send started it, and the mark keeps the notification in Needs you when no
+//   channel (Telegram) reached the human. An agent-started session (a job, a
+//   spawn) is listed in Needs you like any other. Marked by the session FILE
+//   the id resolves to (an unknown id, or a caller without one, marks
+//   nothing). It does not fire the optional push (`onMarked`): the
+//   notification is that push.
 // - a later run that is not the human's leaves the mark alone: the human has
 //   still not read the earlier answer (or the notified session's results).
 // - it is CLEARED by a human reply (a user message from the web or Telegram,

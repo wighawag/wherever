@@ -92,20 +92,21 @@ export const ASSISTANT_NOTIFY_TEXT: AssistantToolText = {
     'devices, and any other configured channel such as Telegram). It is delivered immediately, even while a ' +
     'conversation is running, and is the ONLY way to reach the user with something that is not a reply to ' +
     'their message: a scheduled job, or work in another session, is silent unless it calls this. Give a short ' +
-    '`title` and a `body`. Tapping the notification opens `navigateSessionId` when given; otherwise, for a ' +
-    'scheduled job (pass `jobId`, or call it from an isolated job session), the session that scheduled the ' +
-    'job; otherwise this session. With `navigateSessionId`, that session is also marked "your turn" in the Needs you ' +
-    'panel of the web app (the body as its preview) until the user replies or dismisses it; pass `markYourTurn: false` to ' +
-    'only notify. Without `navigateSessionId` nothing is marked, even with `markYourTurn: true`. To send files with it, pass `attachments`: paths relative to the working ' +
+    '`title` and a `body`. Tapping the notification opens `navigateSessionId` when given; otherwise this ' +
+    "session, the one that holds the content (in an isolated scheduled job, the job's own session, where its " +
+    'result is). `jobId` names the job it is about (context: the folder that scheduled it); it does not change ' +
+    'what a tap opens. The session a tap opens is also marked "your turn" in the Needs you panel of the web ' +
+    'app (the body as its preview) until the user replies or dismisses it, so nothing is lost where no channel ' +
+    'reached the user; pass `markYourTurn: false` to only notify. To send files with it, pass `attachments`: paths relative to the working ' +
     'directory, or absolute, as attach_file takes them (a path that does not exist is an error). Telegram ' +
     'gets each file itself, after the message; a push notification cannot carry files. It fails with a ' +
     'clear error when no channel can deliver.',
   promptSnippet: "Notify the user immediately (push / Telegram); the only way to reach them with anything that is not a reply",
   promptGuidelines: [
     'Use assistant_notify only for things the user should know about now (a finished job, a result they asked to be told about, something urgent); never for routine chatter, and not to repeat what you are already replying.',
-    'In a scheduled job, call assistant_notify with the result when the user should hear about it: a scheduled turn reaches the user ONLY through assistant_notify.',
+    'In a scheduled job, call assistant_notify with the result when the user should hear about it: a scheduled turn reaches the user ONLY through assistant_notify. Also write the result in your reply: a tap opens this session.',
     "When the result is a file (a report, an export), pass it in assistant_notify's attachments so it reaches the user on Telegram itself; attach_file alone only offers it for download in the web app.",
-    "When you start a session to present results to the user, notify with navigateSessionId set to that session's id, so it shows in their Needs you panel until they reply.",
+    "When the results are in ANOTHER session (one you started to present them), notify with navigateSessionId set to that session's id, so a tap opens it and it shows in their Needs you panel until they reply.",
   ],
 };
 

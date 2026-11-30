@@ -107,7 +107,7 @@ export interface ChannelNotification {
   body: string;
   /** Who notified: the origin folder (or session) name. */
   source: string;
-  /** The session id the notification opens. */
+  /** The session id the notification opens (empty: the main screen). */
   navigate: string;
   /**
    * `assistant_notify`'s `attachments`, validated and resolved (real paths). A

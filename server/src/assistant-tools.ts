@@ -303,7 +303,7 @@ export function webTimezoneReport(backend: AssistantScheduleBackend, report: Web
 }
 
 /** How the tap target was chosen (the precedence of `resolveNotifyTarget`). */
-export type NotifyTargetVia = 'navigateSessionId' | 'job' | 'caller';
+export type NotifyTargetVia = 'navigateSessionId' | 'caller';
 
 export interface NotifyTarget {
   /** The session the notification opens (null only for a caller without a session id). */
@@ -317,11 +317,20 @@ export interface NotifyTarget {
 
 /**
  * The tap target precedence of `assistant_notify` (pure): `navigateSessionId`
- * when given; else, when a `jobId` is given or the caller is an isolated job
- * session (the scheduler's job mapping), the job's ORIGIN session; else the
- * calling session. A job that is unknown (removed) or has no origin session
- * falls through to the calling session (decision: a notification is never
- * refused over its tap target).
+ * when given; else the CALLING session, the one that holds the content. For an
+ * isolated scheduled job that is the job's own session (its turn holds the
+ * result); for an inline job, the assistant session it ran in.
+ *
+ * Changed decision (notify-lands-in-needs-you, reversing the
+ * `channel-seam-notify-and-web-push` precedence): a `jobId`, or the caller
+ * being an isolated job session, used to make the tap open the job's ORIGIN
+ * session (where it was scheduled). That session does not hold the result, so
+ * the tap landed somewhere with nothing to read. The job (given, or the
+ * caller's own through the scheduler's job mapping) is now CONTEXT only: it
+ * names the `source` folder (`notifySource`) and is reported in the result,
+ * but never picks the tap target. `sessionId` is null only for a caller
+ * without a session id and no `navigateSessionId` (the notification then
+ * opens the main screen; a notification is never refused over its tap target).
  */
 export function resolveNotifyTarget(input: {
   navigateSessionId?: string;
@@ -333,7 +342,6 @@ export function resolveNotifyTarget(input: {
   const jobId = input.jobId || input.callerJobId || null;
   const job = jobId ? input.jobOrigin(jobId) : null;
   if (input.navigateSessionId) return { sessionId: input.navigateSessionId, via: 'navigateSessionId', jobId, job };
-  if (job?.originSessionId) return { sessionId: job.originSessionId, via: 'job', jobId, job };
   return { sessionId: input.callerSessionId, via: 'caller', jobId, job };
 }
 
@@ -392,18 +400,21 @@ function describeFileOutcomes(outcome: NotifyOutcome, files: ChannelFile[]): str
 }
 
 /**
- * The "your turn" mark of a delivered `assistant_notify` (`markYourTurn`): only
- * with `navigateSessionId`, by the session file it resolves to. Never fails the
- * notify (it was delivered): a session that is not found, or a mark that
+ * The "your turn" mark of an `assistant_notify` (`markYourTurn`, on by
+ * default): the TAP TARGET session (`navigateSessionId`, else the caller), by
+ * the session file it resolves to, so every notification also lands in Needs
+ * you and nothing is lost when a channel (Telegram) is not set up. Made also
+ * when no channel delivered (the notify is still an error then). Never fails
+ * the notify: no session to mark, a session that is not found, or a mark that
  * throws, is reported in the result instead.
  */
 async function markNotifiedSession(
   backend: AssistantNotifyBackend,
-  sessionId: string | undefined,
+  sessionId: string | null,
   preview: string,
 ): Promise<{ text: string; details: { marked: boolean; sessionFile?: string; error?: string } }> {
   const notMarked = (error: string) => ({ text: `Session not marked "your turn": ${error}.`, details: { marked: false, error } });
-  if (!sessionId) return notMarked('markYourTurn needs navigateSessionId (the session to mark)');
+  if (!sessionId) return notMarked('this session has no id yet and no navigateSessionId was given, so there is no session to mark');
   if (!backend.markYourTurn) return notMarked('this server cannot mark sessions');
   try {
     const r = await backend.markYourTurn(sessionId, preview);
@@ -425,8 +436,8 @@ export async function notifyOp(backend: AssistantNotifyBackend, caller: Assistan
   const files = attachments.files;
   const navigateSessionId = str(a.navigateSessionId)?.trim() || undefined;
   const jobId = str(a.jobId)?.trim() || undefined;
-  // Default: mark exactly when the notification points at a given session.
-  const markYourTurn = typeof a.markYourTurn === 'boolean' ? a.markYourTurn : navigateSessionId !== undefined;
+  // Default: every delivered notification marks its tap target (opt out with false).
+  const markYourTurn = typeof a.markYourTurn === 'boolean' ? a.markYourTurn : true;
   let callerJobId: string | null = null;
   try {
     callerJobId = caller.sessionFile ? backend.jobForSession(caller.sessionFile) : null;
@@ -446,20 +457,27 @@ export async function notifyOp(backend: AssistantNotifyBackend, caller: Assistan
       }
     },
   });
-  if (!target.sessionId) return { ok: false, error: 'this session has no id yet, so there is nothing to open; pass navigateSessionId' };
   const source = notifySource(caller.cwd, target.job);
-  const outcome = await backend.notify({ title, body, source, navigate: target.sessionId, ...(files.length ? { files } : {}) });
-  if (!outcome.ok) return { ok: false, error: outcome.error };
+  // No tap target (a caller without a session id): an empty `navigate` opens the main screen.
+  const outcome = await backend.notify({ title, body, source, navigate: target.sessionId ?? '', ...(files.length ? { files } : {}) });
+  if (!outcome.ok) {
+    // Nothing delivered (e.g. Telegram not set up and no device subscribed): still
+    // mark the tap target, so the notification waits in Needs you; the agent is
+    // told it reached no channel (an isError) and that the mark was made.
+    const mark = markYourTurn && target.sessionId ? await markNotifiedSession(backend, target.sessionId, body || title) : null;
+    return { ok: false, error: mark?.details.marked ? `${outcome.error}. ${mark.text}` : outcome.error };
+  }
   const reached = outcome.deliveries
     .filter((d) => d.result.ok)
     .map((d) => `${d.channel}${d.result.ok && d.result.detail ? ` (${d.result.detail})` : ''}`);
   const failed = outcome.deliveries.filter((d) => !d.result.ok).map((d) => `${d.channel}: ${d.result.ok ? '' : d.result.error}`);
-  const unknownJob = jobId && !target.job ? ` (no job "${jobId}" was found, so it opens this session)` : '';
-  const mark = markYourTurn ? await markNotifiedSession(backend, navigateSessionId, body || title) : null;
+  const unknownJob = jobId && !target.job ? ` (no job "${jobId}" was found)` : '';
+  const opens = target.sessionId ? `tapping it opens session ${target.sessionId}` : 'tapping it opens the main screen (this session has no id yet)';
+  const mark = markYourTurn ? await markNotifiedSession(backend, target.sessionId, body || title) : null;
   return {
     ok: true,
     text:
-      `Notified the user via ${reached.join(', ')}; tapping it opens session ${target.sessionId}${unknownJob}.` +
+      `Notified the user via ${reached.join(', ')}; ${opens}${unknownJob}.` +
       (failed.length > 0 ? ` Not delivered on: ${failed.join('; ')}.` : '') +
       describeFileOutcomes(outcome, files) +
       (mark ? ` ${mark.text}` : ''),
@@ -644,11 +662,13 @@ export function createNotifyTool(access: () => AssistantNotifyAccess, caller: ()
       title: Type.String({ description: 'Short headline, e.g. "Deploy finished" or "CI is red".' }),
       body: Type.String({ description: 'The message itself: one or two sentences the user can act on.' }),
       navigateSessionId: Type.Optional(Type.String({ description: 'The session id a tap should open (default: see the description).' })),
-      jobId: Type.Optional(Type.String({ description: 'The scheduled job this is about; a tap then opens the session that scheduled it.' })),
+      jobId: Type.Optional(
+        Type.String({ description: 'The scheduled job this is about (context: names the folder that scheduled it); it does not change what a tap opens.' }),
+      ),
       markYourTurn: Type.Optional(
         Type.Boolean({
           description:
-            'Also mark the navigateSessionId session "your turn" in Needs you (default: true when navigateSessionId is given). Without navigateSessionId nothing is marked.',
+            'Mark the session a tap opens "your turn" in Needs you (default: true). Pass false to only notify.',
         }),
       ),
       attachments: Type.Optional(

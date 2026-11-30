@@ -83,6 +83,21 @@ describe('yourTurnRows', () => {
 			['/s/a.jsonl', 'missiv', 'release it', 'Retry?'],
 		]);
 	});
+
+	it('lists agent-started sessions too (an isolated job that notified), though the main list hides them', () => {
+		const job = {
+			...s({
+				path: '/s/job.jsonl',
+				id: 'job',
+				yourTurn: {at: 5, preview: 'The flight is now 120 EUR.'},
+			}),
+			startedBy: 'agent' as const,
+		};
+		const rows = yourTurnRows([{name: 'jobs', sessions: [job]}]);
+		expect(rows.map((r) => [r.session.id, r.folderName, r.preview])).toEqual([
+			['job', 'jobs', 'The flight is now 120 EUR.'],
+		]);
+	});
 });
 
 describe('yourTurnText', () => {
