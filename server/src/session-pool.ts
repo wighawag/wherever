@@ -253,6 +253,15 @@ export interface WhereverConfig {
    */
   assistantScheduleGraceMinutes?: number;
   /**
+   * Scheduled command jobs (ADR 0028): `type: "command"` entries in
+   * `schedule.json` run a shell command with no assistant turn. `enabled`
+   * defaults to true; false records every occurrence `refused`.
+   * `defaultTimeoutSeconds` (600) kills a run that takes longer;
+   * `maxOutputBytes` (1000000) caps each run's output file in
+   * `<stateDir>/command-runs/`. Read at start.
+   */
+  assistantCommandJobs?: { enabled?: boolean; defaultTimeoutSeconds?: number; maxOutputBytes?: number };
+  /**
    * wherever as a shipmates host (shipmates-service.ts): the attention inbox and
    * session presence on the web, open items pushed through the assistant's
    * channels. `enabled` defaults to true, and even then nothing happens until

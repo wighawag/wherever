@@ -52,13 +52,15 @@ export const ASSISTANT_SCHEDULE_ADD_TEXT: AssistantToolText = {
     'things pinned to a place, e.g. "6pm her time". An `at` without a UTC offset is read in that timezone. ' +
     '`mode` "inline" delivers the prompt into the current assistant conversation once it is idle; "isolated" ' +
     "runs it at once in a fresh side session (use it for long, slow or possibly urgent work). A scheduled job " +
-    'is silent: it reaches the user only if the job itself notifies them. The prompt must not start with "!".',
+    'is silent: it reaches the user only if the job itself notifies them. The prompt must not start with "!".' +
+    " To run a shell command with NO assistant turn (a periodic tool, a script), give `command` instead of `prompt` and `mode`: it runs directly as the server user (`/bin/sh -c`, in `cwd`, default this session's folder), with WHEREVER_NOTIFY_SOCKET set so it can notify the user itself with `wherever notify --title ... --body ...`; `notifyOn` (\"failure\" or \"always\") also notifies the user of its outcome.",
   promptSnippet:
     "Schedule a job (cron or one-shot `at`) that runs as the wherever assistant; jobs follow the user's timezone unless `tz` is set",
   promptGuidelines: [
     'Use assistant_schedule_add for anything time-based: reminders, recurring briefings, "check X in 30 minutes and tell me". The job runs as the assistant, not in this session, so write its prompt so it makes sense on its own.',
     "Leave tz unset on assistant_schedule_add unless the time is pinned to a place; an unset tz follows the user wherever they are.",
     'Use assistant_schedule_add with mode "isolated" (and at "now" to start immediately) for long, slow or possibly urgent work, so it never waits behind a conversation.',
+    "Use assistant_schedule_add with `command` instead of a prompt for a recurring shell command that needs no judgement (it costs no model turn); keep prompts for work that needs the assistant to think.",
   ],
 };
 
@@ -152,13 +154,34 @@ export const ASSISTANT_TWIN_OPS: Readonly<Record<string, string>> = {
 export const ASSISTANT_TWIN_PARAMETERS = {
   assistant_schedule_add: Type.Object({
     name: Type.String({ description: "Short human name for the job (shown in listings and in the scheduled turn)." }),
-    prompt: Type.String({
-      description:
-        'What the assistant should do when the job fires, written to make sense on its own. A prompt starting with "/" runs that command or skill.',
-    }),
-    mode: Type.Union([Type.Literal("inline"), Type.Literal("isolated")], {
-      description: '"inline": into the current assistant conversation once it is idle. "isolated": at once, in a fresh side session.',
-    }),
+    prompt: Type.Optional(
+      Type.String({
+        description:
+          'What the assistant should do when the job fires, written to make sense on its own. A prompt starting with "/" runs that command or skill. Exactly one of prompt / command.',
+      }),
+    ),
+    mode: Type.Optional(
+      Type.Union([Type.Literal("inline"), Type.Literal("isolated")], {
+        description:
+          '"inline": into the current assistant conversation once it is idle. "isolated": at once, in a fresh side session. Required with prompt; not used with command.',
+      }),
+    ),
+    command: Type.Optional(
+      Type.String({
+        description:
+          "A shell command to run directly when the job fires, with NO assistant turn (/bin/sh -c, as the server user). Exactly one of prompt / command.",
+      }),
+    ),
+    cwd: Type.Optional(
+      Type.String({ description: "Command jobs: absolute directory to run in (default: this session's folder, else the assistant folder)." }),
+    ),
+    timeoutSeconds: Type.Optional(Type.Number({ description: "Command jobs: kill the run after this many seconds (default 600)." })),
+    notifyOn: Type.Optional(
+      Type.Union([Type.Literal("never"), Type.Literal("failure"), Type.Literal("always")], {
+        description:
+          'Command jobs: notify the user of the outcome (exit status and the end of the output). Default "never" (the command can notify itself with `wherever notify`).',
+      }),
+    ),
     cron: Type.Optional(
       Type.String({ description: '5-field cron for a recurring job, e.g. "0 8 * * *" (every day at 08:00). Exactly one of cron / at.' }),
     ),

@@ -525,6 +525,8 @@ Usage:
   wherever service-status          Show the service status
   wherever config init             Write a starter config.json (refuses to overwrite)
   wherever config show             Show the config path and the effective config
+  wherever notify --title T [...]  Notify the user through the running server
+                                   (see: wherever notify --help)
   wherever --version               Show the installed version
   wherever help                    Show this help
 

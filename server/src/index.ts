@@ -8,8 +8,11 @@ import { SessionPool, RELOADING_REFUSAL, getWhereverConfig, getWhereverCertsDir,
 import { readDrafts, addDraft, deleteDraft, validateDraftInput } from './drafts.js';
 import { canonicalPath, startAssistantFolder } from './assistant-folder.js';
 import { AssistantController } from './assistant-controller.js';
-import { AssistantScheduler } from './assistant-scheduler.js';
+import { AssistantScheduler, type CommandJobsConfig } from './assistant-scheduler.js';
+import { defaultNotifySocketPath, serveNotify, startNotifySocket, type NotifyRequestDeps, type NotifySocket } from './notify-endpoint.js';
+import { runNotifyCommand } from './commands/notify.js';
 import {
+  ASSISTANT_NOT_CONFIGURED_ERROR,
   assistantNotActiveError,
   testNotification,
   webTimezoneReport,
@@ -1213,6 +1216,27 @@ function scheduleGraceMs(minutes: unknown): number {
   return DEFAULT_GRACE_MS;
 }
 
+/**
+ * `assistantCommandJobs` (ADR 0028), read at start: `enabled` defaults to true;
+ * a timeout or cap that is not a number > 0 is ignored with a warning.
+ */
+function commandJobsConfig(raw: unknown): CommandJobsConfig {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    console.warn(`[wherever] ignoring assistantCommandJobs=${JSON.stringify(raw)} (not an object)`);
+    return {};
+  }
+  const r = raw as Record<string, unknown>;
+  const out: CommandJobsConfig = {};
+  if (r.enabled === false) out.enabled = false;
+  for (const k of ['defaultTimeoutSeconds', 'maxOutputBytes'] as const) {
+    if (r[k] === undefined) continue;
+    if (typeof r[k] === 'number' && Number.isFinite(r[k]) && (r[k] as number) > 0) out[k] = r[k] as number;
+    else console.warn(`[wherever] ignoring assistantCommandJobs.${k}=${JSON.stringify(r[k])} (not a number > 0)`);
+  }
+  return out;
+}
+
 async function main(): Promise<void> {
   const { port, host, socket, token, tokenSource, idleTimeout, sslKey, sslCert, noSsl, httpLocalhostFallbackPort, debug, telegramTokenEnv } = parseArgs();
   debugEnabled = debug;
@@ -1379,6 +1403,9 @@ async function main(): Promise<void> {
   // assistant is active (configured AND this server holds the folder lock), so
   // with `assistantFolder` unset or refused there is no timer and nothing is
   // written to the state dir.
+  // The companion notify socket (notify-endpoint.ts, ADR 0028), bound below once
+  // the channels are up; command jobs get its path in WHEREVER_NOTIFY_SOCKET.
+  let notifySocket: NotifySocket | null = null;
   const assistantScheduler = assistantController && assistant.status.folder
     ? new AssistantScheduler({
         folder: assistant.status.folder,
@@ -1394,8 +1421,35 @@ async function main(): Promise<void> {
           pushAssistantInfoChanged();
           broadcastAssistantStatus();
         },
+        // Command jobs (ADR 0028): run with no turn; their notifications go
+        // through the dispatcher, which starts after the scheduler (read lazily).
+        commandJobs: commandJobsConfig(getWhereverConfig().assistantCommandJobs),
+        notify: (n) =>
+          channelDispatcher
+            ? channelDispatcher.notify(n)
+            : Promise.resolve({ ok: false as const, error: 'the assistant channels are still starting', deliveries: [] }),
+        commandEnv: (): Record<string, string> => (notifySocket ? { WHEREVER_NOTIFY_SOCKET: notifySocket.path } : {}),
       })
     : null;
+  // `wherever notify` (notify-endpoint.ts, ADR 0028): the same delivery as
+  // `assistant_notify`, for any process of this user, through a 0600 socket in
+  // the state dir; bound only while the assistant is active. Also served at
+  // `POST /assistant/notify` behind the token (see the route below).
+  const notifyDeps: NotifyRequestDeps | null = assistant.status.active && assistant.status.folder
+    ? {
+        assistantFolder: assistant.status.folder,
+        access: () =>
+          notifyBackend
+            ? { ok: true as const, backend: notifyBackend }
+            : { ok: false as const, error: 'the assistant channels are still starting; try again in a moment' },
+      }
+    : null;
+  // Bound BEFORE the scheduler starts, so a job fired by its first tick (a
+  // restart catch-up, an `at: "now"`) already gets WHEREVER_NOTIFY_SOCKET; a
+  // request before the channels are up answers "still starting".
+  if (notifyDeps && assistantController) {
+    notifySocket = await startNotifySocket(defaultNotifySocketPath(getWhereverStateDir()), notifyDeps);
+  }
   await assistantScheduler?.start();
   assistantBackend = assistantScheduler;
 
@@ -2111,6 +2165,34 @@ async function main(): Promise<void> {
 
     if (isApiRequest && !authenticate(req, token)) {
       sendJSON(res, 401, { error: 'Unauthorized' });
+      return;
+    }
+
+    // `wherever notify --url` (ADR 0028): the notify socket's handler over HTTP,
+    // for deliberate remote use. Behind the token, and REFUSED when the server
+    // runs without one, so it can never turn an open server into a way for
+    // anyone to push to the user's devices. Locally, use the socket.
+    if (pathname === '/assistant/notify') {
+      if (req.method !== 'POST') {
+        sendJSON(res, 405, { ok: false, error: 'POST only' });
+        return;
+      }
+      if (!token) {
+        sendJSON(res, 403, { ok: false, error: 'POST /assistant/notify needs the server to run with a token; locally, `wherever notify` uses the notify socket instead' });
+        return;
+      }
+      if (!authenticate(req, token)) {
+        sendJSON(res, 401, { ok: false, error: 'Unauthorized' });
+        return;
+      }
+      if (!notifyDeps) {
+        sendJSON(res, 503, {
+          ok: false,
+          error: assistant.status.configured ? assistantNotActiveError(assistant.status.lock) : ASSISTANT_NOT_CONFIGURED_ERROR,
+        });
+        return;
+      }
+      await serveNotify(notifyDeps, req, res);
       return;
     }
 
@@ -3794,7 +3876,9 @@ This encrypts all network traffic securely and enables safe, private remote acce
     for (const c of clients.values()) {
       c.ws.close();
     }
-    assistantScheduler?.stop();
+    // Ends running command jobs too (their whole process groups), bounded.
+    await assistantScheduler?.shutdown();
+    await notifySocket?.close();
     await channelDispatcher?.stop();
     shipmates.stop();
     unregisterShipmatesHost();
@@ -5484,6 +5568,28 @@ function dispatch(): void {
       return;
     case 'config':
       process.exitCode = runConfigCommand(rest);
+      return;
+    case 'notify':
+      runNotifyCommand(rest, {
+        env: process.env,
+        cwd: process.cwd(),
+        stateDir: getWhereverStateDir(),
+        stdout: (s) => process.stdout.write(s),
+        stderr: (s) => process.stderr.write(s),
+        readStdin: async () => {
+          const chunks: Buffer[] = [];
+          for await (const c of process.stdin) chunks.push(c as Buffer);
+          return Buffer.concat(chunks).toString('utf8');
+        },
+      }).then(
+        (code) => {
+          process.exitCode = code;
+        },
+        (err) => {
+          console.error(`wherever notify: ${(err as Error).message}`);
+          process.exitCode = 1;
+        },
+      );
       return;
     case 'version':
     case '--version':

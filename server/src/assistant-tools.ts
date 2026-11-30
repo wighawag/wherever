@@ -2,7 +2,7 @@ import path from 'node:path';
 import { Type } from 'typebox';
 import type { BeforeAgentStartEvent, ExtensionAPI, InlineExtension, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { isValidTimeZone } from './assistant-cron.js';
-import { ScheduleFileError, ScheduleValidationError, type JobMode, type ScheduleJob } from './assistant-schedule.js';
+import { ScheduleFileError, ScheduleValidationError, isCommandJob, type CommandNotifyOn, type JobMode, type ScheduleJob } from './assistant-schedule.js';
 import type { ListedJob, ScheduleListing } from './assistant-scheduler.js';
 import type { ChannelFile, ChannelNotification, NotifyOutcome } from './assistant-channels.js';
 import { resolveAttachPath } from './attach-file-tool.js';
@@ -155,24 +155,46 @@ function errorOf(err: unknown): string {
  * Always `enabled: true` (decision: a disabled job is a hand edit, not a tool
  * call). Refuses (nothing written) on any invalid field, and on a prompt
  * starting with `!` (the scheduler would refuse it at run time anyway).
+ *
+ * Exactly one of `prompt` (an assistant turn, needs `mode`) or `command` (a
+ * command job, ADR 0028: no turn; optional `cwd`, `timeoutSeconds`,
+ * `notifyOn`; a `mode` is refused rather than silently ignored). The `!`
+ * refusal is about prompts only: a command job is a shell command in plain sight.
  */
 export async function scheduleAdd(backend: AssistantScheduleBackend, caller: AssistantToolCaller, args: unknown): Promise<OpResult> {
   const a = (args ?? {}) as Record<string, unknown>;
   const prompt = str(a.prompt);
+  const hasCommand = a.command !== undefined;
+  if (hasCommand && a.prompt !== undefined) return { ok: false, error: 'give exactly one of "prompt" (an assistant turn) or "command" (a shell command, no turn), not both' };
+  if (!hasCommand && a.prompt === undefined) return { ok: false, error: 'give exactly one of "prompt" (an assistant turn) or "command" (a shell command, no turn)' };
   if (prompt !== undefined && prompt.trimStart().startsWith('!')) {
-    return { ok: false, error: 'a scheduled prompt must not start with "!" (shell commands are never run from a schedule)' };
+    return { ok: false, error: 'a scheduled prompt must not start with "!" (to run a shell command, schedule a "command" job instead)' };
   }
-  const input: Omit<ScheduleJob, 'id'> = {
+  if (hasCommand) {
+    if (a.mode !== undefined) return { ok: false, error: '"mode" applies to prompt jobs only; a command job runs on its own, with no session' };
+    if (a.notifyOn !== undefined && a.notifyOn !== 'never' && a.notifyOn !== 'failure' && a.notifyOn !== 'always') {
+      return { ok: false, error: '"notifyOn" must be "never", "failure" or "always"' };
+    }
+  }
+  const timing = {
     name: a.name as string,
     ...(a.cron !== undefined ? { cron: a.cron as string } : {}),
     ...(a.at !== undefined ? { at: a.at as string } : {}),
     ...(a.tz !== undefined && a.tz !== '' ? { tz: a.tz as string } : {}),
-    mode: a.mode as JobMode,
-    prompt: a.prompt as string,
-    enabled: true,
-    ...(caller.sessionId ? { originSessionId: caller.sessionId } : {}),
-    originCwd: caller.cwd,
   };
+  const origin = { ...(caller.sessionId ? { originSessionId: caller.sessionId } : {}), originCwd: caller.cwd };
+  const input: Omit<ScheduleJob, 'id'> = hasCommand
+    ? {
+        ...timing,
+        type: 'command',
+        command: a.command as string,
+        ...(a.cwd !== undefined && a.cwd !== '' ? { cwd: a.cwd as string } : {}),
+        ...(a.timeoutSeconds !== undefined ? { timeoutSeconds: a.timeoutSeconds as number } : {}),
+        ...(a.notifyOn !== undefined ? { notify: { on: a.notifyOn as CommandNotifyOn } } : {}),
+        enabled: true,
+        ...origin,
+      }
+    : { ...timing, mode: a.mode as JobMode, prompt: a.prompt as string, enabled: true, ...origin };
   let job: ScheduleJob;
   try {
     job = await backend.addJob(input);
@@ -183,7 +205,9 @@ export async function scheduleAdd(backend: AssistantScheduleBackend, caller: Ass
   const when = listed ? describeNext(listed) : '';
   return {
     ok: true,
-    text: `Scheduled "${job.name}" (id ${job.id}): ${describeTiming(job, listed?.timezone)}, ${job.mode}${when}. It runs as the assistant.`,
+    text: isCommandJob(job)
+      ? `Scheduled command job "${job.name}" (id ${job.id}): ${describeTiming(job, listed?.timezone)}, ${describeKind(job)}${when}. It runs with no assistant turn.`
+      : `Scheduled "${job.name}" (id ${job.id}): ${describeTiming(job, listed?.timezone)}, ${job.mode}${when}. It runs as the assistant.`,
     details: { job, next: listed?.next ?? null, timezone: listed?.timezone ?? null },
   };
 }
@@ -202,9 +226,10 @@ export function scheduleList(backend: AssistantScheduleBackend, caller: Assistan
   lines.push(`Jobs (${listing.jobs.length}):`);
   if (listing.jobs.length === 0) lines.push('- (none)');
   for (const j of listing.jobs) {
-    const last = j.last ? `, last ${j.last.outcome} ${j.last.time}` : '';
+    const exit = j.last?.exitCode !== undefined ? ` (exit ${j.last.exitCode})` : j.last?.error && j.last.mode === 'command' ? ` (${j.last.error})` : '';
+    const last = j.last ? `, last ${j.last.outcome} ${j.last.time}${exit}` : '';
     lines.push(
-      `- ${mine(j) ? '[yours] ' : ''}${j.job.id} "${j.job.name}": ${describeTiming(j.job, j.timezone)}, ${j.job.mode}, ` +
+      `- ${mine(j) ? '[yours] ' : ''}${j.job.id} "${j.job.name}": ${describeTiming(j.job, j.timezone)}, ${describeKind(j.job)}, ` +
         `${j.job.enabled ? '' : 'disabled, '}${j.state}${j.next ? `, next ${j.next}` : ''}${last}` +
         `${j.job.originCwd ? ` (from ${j.job.originCwd})` : ''}`,
     );
@@ -568,6 +593,14 @@ function describeTiming(job: ScheduleJob, effectiveTz: string | undefined): stri
   return `${when} (${tz})`;
 }
 
+/** A prompt job's mode, or a command job's command and directory. */
+function describeKind(job: ScheduleJob): string {
+  if (!isCommandJob(job)) return job.mode ?? '';
+  const where = job.cwd ?? (job.originCwd ? `${job.originCwd} (else the assistant folder)` : 'the assistant folder');
+  const notify = job.notify && job.notify.on !== 'never' ? `, notifies on ${job.notify.on}` : '';
+  return `command \`${job.command}\` in ${where}${notify}`;
+}
+
 function describeNext(j: ListedJob): string {
   return j.next ? `, next run ${j.next}` : `, ${j.state}`;
 }
@@ -614,13 +647,34 @@ export function createAssistantTools(hooks: AssistantSessionHooks, caller: () =>
       ASSISTANT_SCHEDULE_ADD_TEXT,
       Type.Object({
         name: Type.String({ description: 'Short human name for the job (shown in listings and in the scheduled turn).' }),
-        prompt: Type.String({
-          description:
-            'What the assistant should do when the job fires, written to make sense on its own. A prompt starting with "/" runs that command or skill.',
-        }),
-        mode: Type.Union([Type.Literal('inline'), Type.Literal('isolated')], {
-          description: '"inline": into the current assistant conversation once it is idle. "isolated": at once, in a fresh side session.',
-        }),
+        prompt: Type.Optional(
+          Type.String({
+            description:
+              'What the assistant should do when the job fires, written to make sense on its own. A prompt starting with "/" runs that command or skill. Exactly one of prompt / command.',
+          }),
+        ),
+        mode: Type.Optional(
+          Type.Union([Type.Literal('inline'), Type.Literal('isolated')], {
+            description:
+              '"inline": into the current assistant conversation once it is idle. "isolated": at once, in a fresh side session. Required with prompt; not used with command.',
+          }),
+        ),
+        command: Type.Optional(
+          Type.String({
+            description:
+              'A shell command to run directly when the job fires, with NO assistant turn (/bin/sh -c, as the server user). Exactly one of prompt / command.',
+          }),
+        ),
+        cwd: Type.Optional(
+          Type.String({ description: 'Command jobs: absolute directory to run in (default: this session\'s folder, else the assistant folder).' }),
+        ),
+        timeoutSeconds: Type.Optional(Type.Number({ description: 'Command jobs: kill the run after this many seconds (default 600).' })),
+        notifyOn: Type.Optional(
+          Type.Union([Type.Literal('never'), Type.Literal('failure'), Type.Literal('always')], {
+            description:
+              'Command jobs: notify the user of the outcome (exit status and the end of the output). Default "never" (the command can notify itself with `wherever notify`).',
+          }),
+        ),
         cron: Type.Optional(Type.String({ description: '5-field cron for a recurring job, e.g. "0 8 * * *" (every day at 08:00). Exactly one of cron / at.' })),
         at: Type.Optional(
           Type.String({ description: 'One-shot time: ISO 8601 date-time (e.g. "2026-11-06T17:30"), or "now". Exactly one of cron / at.' }),

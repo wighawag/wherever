@@ -45,22 +45,45 @@ export const DEFAULT_GRACE_MS = 60 * 60 * 1000;
 
 export type JobMode = 'inline' | 'isolated';
 
+/** `prompt` (absent = prompt): an assistant turn. `command`: a shell command run with no turn (ADR 0028). */
+export type JobType = 'prompt' | 'command';
+
+/** When a command job's outcome becomes a notification. */
+export type CommandNotifyOn = 'never' | 'failure' | 'always';
+
 /** One job, as written in `schedule.json` (intent only). */
 export interface ScheduleJob {
   id: string;
   name: string;
+  /** Absent = `prompt`. Written only for a command job. */
+  type?: JobType;
   /** 5-field cron (recurring). Exactly one of `cron` / `at`. */
   cron?: string;
   /** ISO 8601 date-time, or `"now"` (one-shot). An `at` without a UTC offset is read in the job's effective timezone. */
   at?: string;
   /** Pinned IANA timezone. Unset = follows the user's CURRENT timezone. */
   tz?: string;
-  mode: JobMode;
-  prompt: string;
+  /** Required for a prompt job; a command job has none (no session to deliver into). */
+  mode?: JobMode;
+  /** Required for a prompt job (never starting with `!`); a command job has none. */
+  prompt?: string;
+  /** Command job only: the shell command (`/bin/sh -c`). */
+  command?: string;
+  /** Command job only: absolute directory to run in (default: `originCwd`, else the assistant folder). */
+  cwd?: string;
+  /** Command job only: kill the run after this long (default: config, 600 s). */
+  timeoutSeconds?: number;
+  /** Command job only: turn the outcome into a notification (default `on: "never"`, title: the job name). */
+  notify?: { on: CommandNotifyOn; title?: string };
   enabled: boolean;
   /** The session that scheduled it (context, not the execution location). */
   originSessionId?: string;
   originCwd?: string;
+}
+
+/** True for a command job (ADR 0028). */
+export function isCommandJob(job: ScheduleJob): boolean {
+  return job.type === 'command';
 }
 
 /** A job that passed validation, with its parsed time spec. */
@@ -96,8 +119,27 @@ export function validateJob(raw: unknown): { ok: true; job: ScheduleJob; cron?: 
   const r = raw as Record<string, unknown>;
   if (!isNonEmptyString(r.id)) errors.push('"id" must be a non-empty string');
   if (!isNonEmptyString(r.name)) errors.push('"name" must be a non-empty string');
-  if (r.mode !== 'inline' && r.mode !== 'isolated') errors.push('"mode" must be "inline" or "isolated"');
-  if (!isNonEmptyString(r.prompt)) errors.push('"prompt" must be a non-empty string');
+  const isCommand = r.type === 'command';
+  if (r.type !== undefined && r.type !== 'prompt' && r.type !== 'command') errors.push('"type" must be "prompt" or "command"');
+  if (isCommand) {
+    // A command job: no session, so no mode and no prompt (both ignored if present).
+    if (!isNonEmptyString(r.command)) errors.push('"command" must be a non-empty string');
+    if (r.cwd !== undefined && (typeof r.cwd !== 'string' || !path.isAbsolute(r.cwd))) errors.push('"cwd" must be an absolute path');
+    if (r.timeoutSeconds !== undefined && !(typeof r.timeoutSeconds === 'number' && Number.isFinite(r.timeoutSeconds) && r.timeoutSeconds > 0)) {
+      errors.push('"timeoutSeconds" must be a number > 0');
+    }
+    if (r.notify !== undefined) {
+      const n = r.notify as Record<string, unknown> | null;
+      if (n === null || typeof n !== 'object' || Array.isArray(n)) errors.push('"notify" must be an object { "on": "never" | "failure" | "always", "title"? }');
+      else {
+        if (n.on !== 'never' && n.on !== 'failure' && n.on !== 'always') errors.push('"notify.on" must be "never", "failure" or "always"');
+        if (n.title !== undefined && !isNonEmptyString(n.title)) errors.push('"notify.title" must be a non-empty string');
+      }
+    }
+  } else {
+    if (r.mode !== 'inline' && r.mode !== 'isolated') errors.push('"mode" must be "inline" or "isolated"');
+    if (!isNonEmptyString(r.prompt)) errors.push('"prompt" must be a non-empty string');
+  }
   if (typeof r.enabled !== 'boolean') errors.push('"enabled" must be true or false');
   if (r.tz !== undefined && !isValidTimeZone(r.tz)) errors.push(`"tz" is not a known IANA timezone: ${JSON.stringify(r.tz)}`);
   for (const k of ['originSessionId', 'originCwd'] as const) {
@@ -133,8 +175,22 @@ export function validateJob(raw: unknown): { ok: true; job: ScheduleJob; cron?: 
     name: r.name as string,
     ...(hasCron ? { cron: r.cron as string } : { at: r.at as string }),
     ...(r.tz !== undefined ? { tz: r.tz as string } : {}),
-    mode: r.mode as JobMode,
-    prompt: r.prompt as string,
+    ...(isCommand
+      ? {
+          type: 'command' as const,
+          command: r.command as string,
+          ...(r.cwd !== undefined ? { cwd: r.cwd as string } : {}),
+          ...(r.timeoutSeconds !== undefined ? { timeoutSeconds: r.timeoutSeconds as number } : {}),
+          ...(r.notify !== undefined
+            ? {
+                notify: {
+                  on: (r.notify as { on: CommandNotifyOn }).on,
+                  ...((r.notify as { title?: string }).title !== undefined ? { title: (r.notify as { title: string }).title } : {}),
+                },
+              }
+            : {}),
+        }
+      : { mode: r.mode as JobMode, prompt: r.prompt as string }),
     enabled: r.enabled as boolean,
     ...(r.originSessionId !== undefined ? { originSessionId: r.originSessionId as string } : {}),
     ...(r.originCwd !== undefined ? { originCwd: r.originCwd as string } : {}),
@@ -185,7 +241,8 @@ function docShapeError(doc: unknown): string | null {
 // ---------------------------------------------------------------------------
 // Run log
 
-export type RunOutcome = 'fired' | 'failed' | 'refused' | 'skipped';
+/** `succeeded`: a command job's run exited 0 (ADR 0028); its non-zero exit is `failed`. */
+export type RunOutcome = 'fired' | 'failed' | 'refused' | 'skipped' | 'succeeded';
 
 /** One line of `assistant-runs.jsonl`. Append-only; never rewritten. */
 export interface RunEntry {
@@ -194,11 +251,20 @@ export interface RunEntry {
   time: string;
   /** The occurrence this run accounts for (ISO). For a skip: the latest missed occurrence. */
   scheduledFor: string;
-  mode: JobMode;
+  /** `command` for a command job's entries. */
+  mode: JobMode | 'command';
   outcome: RunOutcome;
   /** The session the run was delivered to (inline: the assistant session; isolated: its job session). */
   sessionFile?: string | null;
   error?: string;
+  /** Command job completion: the shell's exit code (absent when killed by a signal). */
+  exitCode?: number;
+  /** Command job completion: killed by its timeout. */
+  timedOut?: boolean;
+  /** Command job completion: the end of its output (a few hundred bytes). */
+  outputTail?: string;
+  /** Command job completion: the file holding its full output. */
+  logFile?: string;
 }
 
 /**

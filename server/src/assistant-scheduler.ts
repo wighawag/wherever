@@ -7,6 +7,7 @@ import {
   ScheduleStore,
   UserTimezone,
   effectiveTimeZone,
+  isCommandJob,
   jobTimeSpec,
   planJob,
   type InvalidJob,
@@ -18,6 +19,16 @@ import {
   type ValidJob,
   type ValidatedSchedule,
 } from './assistant-schedule.js';
+import type { ChannelNotification, NotifyOutcome } from './assistant-channels.js';
+import {
+  DEFAULT_MAX_OUTPUT_BYTES,
+  commandRunLogPath,
+  pruneRunLogs,
+  runCommand,
+  type CommandRunHandle,
+  type CommandRunOptions,
+  type CommandRunResult,
+} from './command-job-runner.js';
 
 /**
  * The assistant SCHEDULER (spec `assistant-session-and-channels`, ADRs 0014 and
@@ -40,6 +51,13 @@ import {
  * attributes the reply to the job and no channel hears it: neither mode
  * notifies on its own. A prompt starting with `!` / `!!` is refused (a failed
  * run with outcome `refused`) and never reaches the pool's shell path.
+ *
+ * - **command** jobs (`type: "command"`, ADR 0028) never touch the pool or the
+ *   controller: the command runs directly (`command-job-runner.ts`), one run per
+ *   job at a time, recorded `fired` at spawn and `succeeded` / `failed` (exit
+ *   code, output tail) at completion; `notify.on` maps the outcome to a
+ *   notification through the `notify` port (the channel dispatcher). With
+ *   `commandJobs.enabled: false` every occurrence is recorded `refused`.
  *
  * Exists only while the assistant is ACTIVE (configured AND the folder lock is
  * held): `server/src/index.ts` builds it beside the controller. Nothing is
@@ -126,7 +144,33 @@ export interface AssistantSchedulerOptions {
   /** Called after the user's timezone changed (the tools task pushes `assistant_info_changed`). */
   onTimezoneChange?: (timezone: string) => void;
   store?: ScheduleStoreOptions;
+  /** Command jobs (ADR 0028), config `assistantCommandJobs`. */
+  commandJobs?: CommandJobsConfig;
+  /**
+   * Deliver a command job's notification (the channel dispatcher's `notify`).
+   * Read at call time: the dispatcher starts after the scheduler.
+   */
+  notify?: (n: ChannelNotification) => Promise<NotifyOutcome>;
+  /** Extra environment for every command job (e.g. `WHEREVER_NOTIFY_SOCKET`), read at spawn. */
+  commandEnv?: () => Record<string, string>;
+  /** Test seam: the runner (default `runCommand`). */
+  runCommand?: (opts: CommandRunOptions) => CommandRunHandle;
 }
+
+export interface CommandJobsConfig {
+  /** Default true. False: command entries validate but every occurrence is recorded `refused`. */
+  enabled?: boolean;
+  /** Default 600. */
+  defaultTimeoutSeconds?: number;
+  /** Cap on each run's output file. Default 1 MB. */
+  maxOutputBytes?: number;
+}
+
+export const DEFAULT_COMMAND_TIMEOUT_SECONDS = 600;
+/** Run output files kept per command job (`<stateDir>/command-runs/<id>/`). */
+export const COMMAND_RUN_LOGS_KEPT = 20;
+/** The refusal recorded for a command job while command jobs are disabled. */
+export const COMMAND_JOBS_DISABLED_ERROR = 'command jobs are disabled in the config (assistantCommandJobs.enabled is false)';
 
 /** One job as listed (for the schedule tools). */
 export interface ListedJob {
@@ -185,6 +229,12 @@ export class AssistantScheduler {
   private runs = new Map<string, RunMark>();
   private draining = false;
   private jobSessions = new Map<string, string>();
+  /** Command jobs running now, by job id (one run per job at a time). */
+  private runningCommands = new Map<string, CommandRunHandle>();
+  private readonly commandJobs: CommandJobsConfig;
+  private readonly notifyPort?: (n: ChannelNotification) => Promise<NotifyOutcome>;
+  private readonly commandEnv?: () => Record<string, string>;
+  private readonly runCommandImpl: (opts: CommandRunOptions) => CommandRunHandle;
 
   constructor(opts: AssistantSchedulerOptions) {
     this.folder = path.resolve(opts.folder);
@@ -196,6 +246,10 @@ export class AssistantScheduler {
     this.systemTimezone = opts.systemTimezone;
     this.onTimezoneChange = opts.onTimezoneChange;
     this.store = new ScheduleStore(this.folder, opts.store);
+    this.commandJobs = opts.commandJobs ?? {};
+    this.notifyPort = opts.notify;
+    this.commandEnv = opts.commandEnv;
+    this.runCommandImpl = opts.runCommand ?? runCommand;
   }
 
   /** Load the run log and timezone state, subscribe to the pool, and run the first tick (restart catch-up). */
@@ -219,6 +273,28 @@ export class AssistantScheduler {
     this.cancelTimer = null;
     this.unsubscribe?.();
     this.unsubscribe = null;
+  }
+
+  /**
+   * `stop()`, then end every running command job (SIGTERM its group, SIGKILL
+   * after the grace) and wait for them, bounded; each is recorded `failed`
+   * ("interrupted by shutdown"). No command job outlives the server.
+   */
+  async shutdown(maxWaitMs = 7_000): Promise<void> {
+    this.stop();
+    const running = [...this.runningCommands.values()];
+    if (running.length === 0) return;
+    console.log(`[wherever] assistant scheduler: stopping ${running.length} running command job(s)`);
+    for (const h of running) h.kill();
+    await Promise.race([
+      Promise.allSettled([...this.work]),
+      new Promise((resolve) => setTimeout(resolve, maxWaitMs).unref?.()),
+    ]);
+  }
+
+  /** Ids of the command jobs running now (tests, status). */
+  runningCommandJobs(): string[] {
+    return [...this.runningCommands.keys()];
   }
 
   /** Resolves once the current tick and every send it started have settled (tests, shutdown). */
@@ -368,7 +444,7 @@ export class AssistantScheduler {
   }
 
   private isInFlight(jobId: string): boolean {
-    return this.startingIsolated.has(jobId) || this.pendingInline.some((p) => p.jobId === jobId);
+    return this.startingIsolated.has(jobId) || this.runningCommands.has(jobId) || this.pendingInline.some((p) => p.jobId === jobId);
   }
 
   /**
@@ -430,7 +506,11 @@ export class AssistantScheduler {
 
   private fire(v: ValidJob, scheduledFor: number): void {
     const job = v.job;
-    if (job.prompt.trimStart().startsWith('!')) {
+    if (isCommandJob(job)) {
+      this.startCommand(job, scheduledFor);
+      return;
+    }
+    if ((job.prompt ?? '').trimStart().startsWith('!')) {
       console.warn(`[wherever] assistant scheduler: job "${job.id}" refused: a scheduled prompt cannot run a shell command ("!")`);
       this.record(job, scheduledFor, 'refused', null, 'prompts starting with "!" are refused (no shell commands from the scheduler)');
       return;
@@ -470,6 +550,104 @@ export class AssistantScheduler {
       }
     })();
     this.track_(task);
+  }
+
+  /**
+   * Run a command job (ADR 0028): no session, no model. `fired` at spawn (the
+   * occurrence is accounted whatever happens), then the completion entry, then
+   * the notification its `notify.on` asks for.
+   */
+  private startCommand(job: ScheduleJob, scheduledFor: number): void {
+    if (this.commandJobs.enabled === false) {
+      console.warn(`[wherever] assistant scheduler: command job "${job.id}" refused: ${COMMAND_JOBS_DISABLED_ERROR}`);
+      this.record(job, scheduledFor, 'refused', null, COMMAND_JOBS_DISABLED_ERROR);
+      return;
+    }
+    const scheduledIso = new Date(scheduledFor).toISOString();
+    const cwd = this.commandCwd(job);
+    const logFile = commandRunLogPath(this.stateDir, job.id, scheduledIso);
+    const timeoutSeconds = job.timeoutSeconds ?? this.commandJobs.defaultTimeoutSeconds ?? DEFAULT_COMMAND_TIMEOUT_SECONDS;
+    let extraEnv: Record<string, string> = {};
+    try {
+      extraEnv = this.commandEnv?.() ?? {};
+    } catch {}
+    this.record(job, scheduledFor, 'fired');
+    console.log(`[wherever] assistant scheduler: command job "${job.id}" started in ${cwd}: ${job.command}`);
+    let handle: CommandRunHandle;
+    try {
+      handle = this.runCommandImpl({
+        command: job.command!,
+        cwd,
+        env: { ...process.env, ...extraEnv, WHEREVER_JOB_ID: job.id },
+        timeoutMs: timeoutSeconds * 1000,
+        logFile,
+        maxOutputBytes: this.commandJobs.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
+      });
+    } catch (err) {
+      this.record(job, scheduledFor, 'failed', null, `could not start: ${errMessage(err)}`);
+      return;
+    }
+    this.runningCommands.set(job.id, handle);
+    const task = handle.done
+      .then(async (r) => {
+        this.runningCommands.delete(job.id);
+        pruneRunLogs(path.dirname(logFile), COMMAND_RUN_LOGS_KEPT);
+        const ok = r.exitCode === 0 && !r.timedOut && !r.interrupted && !r.error;
+        const error = ok ? undefined : describeCommandFailure(r, timeoutSeconds);
+        this.requireRunLog().append({
+          jobId: job.id,
+          time: new Date(this.clock.now()).toISOString(),
+          scheduledFor: scheduledIso,
+          mode: 'command',
+          outcome: ok ? 'succeeded' : 'failed',
+          ...(error ? { error } : {}),
+          ...(r.exitCode !== null ? { exitCode: r.exitCode } : {}),
+          ...(r.timedOut ? { timedOut: true } : {}),
+          ...(r.outputTail ? { outputTail: lastChars(r.outputTail, 500) } : {}),
+          ...(r.logFile && !r.error ? { logFile: r.logFile } : {}),
+        });
+        console.log(`[wherever] assistant scheduler: command job "${job.id}" ${ok ? 'succeeded' : `failed: ${error}`}`);
+        const on = job.notify?.on ?? 'never';
+        if (!r.interrupted && (on === 'always' || (on === 'failure' && !ok))) await this.notifyCommand(job, ok, error, r, cwd);
+        if (!this.stopped) void this.tick();
+      })
+      .catch((err) => {
+        this.runningCommands.delete(job.id);
+        console.error(`[wherever] assistant scheduler: command job "${job.id}" bookkeeping failed: ${errMessage(err)}`);
+      });
+    this.track_(task);
+  }
+
+  /** The command's directory: its `cwd`; else its origin folder while that exists; else the assistant folder. */
+  private commandCwd(job: ScheduleJob): string {
+    if (job.cwd) return job.cwd;
+    if (job.originCwd) {
+      try {
+        if (fs.statSync(job.originCwd).isDirectory()) return job.originCwd;
+      } catch {}
+    }
+    return this.folder;
+  }
+
+  private async notifyCommand(job: ScheduleJob, ok: boolean, error: string | undefined, r: CommandRunResult, cwd: string): Promise<void> {
+    if (!this.notifyPort) {
+      console.warn(`[wherever] assistant scheduler: command job "${job.id}" wanted to notify, but no channel is wired`);
+      return;
+    }
+    const tail = lastLines(r.outputTail, 10, 600);
+    const head = ok ? 'Succeeded.' : `Failed: ${error}.`;
+    const body = tail ? `${head}\n${tail}` : head;
+    try {
+      const out = await this.notifyPort({
+        title: job.notify?.title ?? job.name,
+        body,
+        source: path.basename(job.originCwd || cwd) || cwd,
+        navigate: job.originSessionId ?? '',
+      });
+      if (!out.ok) console.warn(`[wherever] assistant scheduler: command job "${job.id}" notification not delivered: ${out.error}`);
+    } catch (err) {
+      console.warn(`[wherever] assistant scheduler: command job "${job.id}" notification failed: ${errMessage(err)}`);
+    }
   }
 
   /** Deliver the oldest pending inline job if the current assistant session is settled and empty. */
@@ -579,7 +757,7 @@ export class AssistantScheduler {
       jobId: job.id,
       time: new Date(this.clock.now()).toISOString(),
       scheduledFor: new Date(scheduledFor).toISOString(),
-      mode: job.mode,
+      mode: isCommandJob(job) ? 'command' : job.mode!,
       outcome,
       ...(sessionFile ? { sessionFile } : {}),
       ...(error ? { error } : {}),
@@ -639,12 +817,31 @@ export function scheduleOrigin(jobId: string): string {
  * origin parts are left out (no parenthesis at all when both are).
  */
 export function formatScheduledPrompt(job: ScheduleJob): string {
-  const trimmed = job.prompt.trimStart();
+  const prompt = job.prompt ?? '';
+  const trimmed = prompt.trimStart();
   if (trimmed.startsWith('/')) return trimmed;
   const context: string[] = [];
   if (job.originCwd) context.push(`from ${job.originCwd}`);
   if (job.originSessionId) context.push(`session ${job.originSessionId}`);
-  return `[schedule:${job.name}]${context.length > 0 ? ` (${context.join(', ')})` : ''} ${job.prompt}`;
+  return `[schedule:${job.name}]${context.length > 0 ? ` (${context.join(', ')})` : ''} ${prompt}`;
+}
+
+/** Why a command run is a failure, in words (the run log's `error`, the notification body). */
+export function describeCommandFailure(r: CommandRunResult, timeoutSeconds: number): string {
+  if (r.error) return r.error;
+  if (r.interrupted) return 'interrupted by shutdown';
+  if (r.timedOut) return `timed out after ${timeoutSeconds} s`;
+  if (r.exitCode !== null) return `exited with code ${r.exitCode}`;
+  return `killed by ${r.signal ?? 'a signal'}`;
+}
+
+function lastChars(s: string, n: number): string {
+  return s.length <= n ? s : s.slice(-n);
+}
+
+function lastLines(s: string, lines: number, chars: number): string {
+  const t = s.replace(/\s+$/, '');
+  return lastChars(t.split('\n').slice(-lines).join('\n'), chars).trim();
 }
 
 function errMessage(err: unknown): string {

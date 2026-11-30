@@ -36,13 +36,15 @@ export const ASSISTANT_SCHEDULE_ADD_TEXT: AssistantToolText = {
     'things pinned to a place, e.g. "6pm her time". An `at` without a UTC offset is read in that timezone. ' +
     '`mode` "inline" delivers the prompt into the current assistant conversation once it is idle; "isolated" ' +
     'runs it at once in a fresh side session (use it for long, slow or possibly urgent work). A scheduled job ' +
-    'is silent: it reaches the user only if the job itself notifies them. The prompt must not start with "!".',
+    'is silent: it reaches the user only if the job itself notifies them. The prompt must not start with "!".' +
+    ' To run a shell command with NO assistant turn (a periodic tool, a script), give `command` instead of `prompt` and `mode`: it runs directly as the server user (`/bin/sh -c`, in `cwd`, default this session\'s folder), with WHEREVER_NOTIFY_SOCKET set so it can notify the user itself with `wherever notify --title ... --body ...`; `notifyOn` ("failure" or "always") also notifies the user of its outcome.',
   promptSnippet:
     "Schedule a job (cron or one-shot `at`) that runs as the wherever assistant; jobs follow the user's timezone unless `tz` is set",
   promptGuidelines: [
     'Use assistant_schedule_add for anything time-based: reminders, recurring briefings, "check X in 30 minutes and tell me". The job runs as the assistant, not in this session, so write its prompt so it makes sense on its own.',
     'Leave tz unset on assistant_schedule_add unless the time is pinned to a place; an unset tz follows the user wherever they are.',
     'Use assistant_schedule_add with mode "isolated" (and at "now" to start immediately) for long, slow or possibly urgent work, so it never waits behind a conversation.',
+    'Use assistant_schedule_add with `command` instead of a prompt for a recurring shell command that needs no judgement (it costs no model turn); keep prompts for work that needs the assistant to think.',
   ],
 };
 

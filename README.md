@@ -52,6 +52,7 @@ Off until you set [`assistantFolder`](#configuration-properties). One long-lived
 
 - **A folder for memory, a session you can reset.** The assistant lives in a folder you choose, seeded with its own `AGENTS.md`. It writes what it learns there, so you can reset its conversation (Reset in the top bar, or `/new`) without it forgetting who you are.
 - **Schedules that follow you.** Agents can add recurring (cron) or one-shot jobs: a morning briefing, "check this in thirty minutes". Times follow your current timezone, so a reminder moves with you when you travel; a job can also be pinned to a place. Jobs live in `schedule.json` in the assistant folder, so you can read and edit them by hand. Runs missed while the server was down are caught up within a grace window.
+- **Command jobs: no model turn.** A job can be a plain shell command instead of a prompt (`"type": "command"`), for a periodic tool that needs no judgement: it runs as the server user with no LLM call, its exit code and output are recorded, and it can notify you when it fails (`notify.on`). Any local process can reach you too, with `wherever notify --title "CI is red" --body "..."`.
 - **Long work in the background.** A job can run *inline* (in the assistant conversation, when it is idle) or *isolated* (at once, in its own fresh session, in parallel).
 - **It reaches you, and only you.** `assistant_notify` sends a push notification to every device you subscribed in the settings, and to a private Telegram bot paired with a one-time code shown in the dashboard. Scheduled work is silent unless it decides to tell you. Tapping a notification opens the session that holds what it is about, and every notification also waits in 🙋 Needs you.
 - **Talk to it from Telegram.** Messages, photos, albums and documents go to the assistant (images reach the model as images), and files it attaches come back. A message sent while it is working steers the current reply; `stop`, `/new` and `/reset` do what they say. Shell commands (`!`) are refused from Telegram.
@@ -517,6 +518,12 @@ At start the server logs which file it reads and whether it was found, e.g. `[wh
 
 - **`assistantScheduleGraceMinutes`** (number, Default: `60`):
   When the server was down at a job's run time, the latest missed run still fires once on start if it is at most this old; older runs are skipped.
+
+- **`assistantCommandJobs`** (object, optional):
+  Scheduled command jobs (`"type": "command"` in `schedule.json`), which run a shell command with no assistant turn (ADR 0028).
+  - `enabled` (boolean, Default: `true`): `false` records every occurrence as refused instead of running it.
+  - `defaultTimeoutSeconds` (number, Default: `600`): a run that takes longer is killed with its whole process tree.
+  - `maxOutputBytes` (number, Default: `1000000`): cap on each run's output file in `<state dir>/command-runs/<job id>/` (the newest 20 runs are kept).
 
 - **`assistantWebPush`** (object, optional):
   The assistant's push notification channel (only while the assistant is on). A device still has to turn notifications on in the dashboard settings.

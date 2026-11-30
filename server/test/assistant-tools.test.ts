@@ -200,6 +200,66 @@ describe('assistant_schedule_add', () => {
   });
 });
 
+describe('assistant_schedule_add: command jobs (ADR 0028)', () => {
+  it('writes a command job with cwd, timeout and notifyOn, stamped with the caller as origin', async () => {
+    const { folder, tools, otherCwd } = await setup();
+    const r = await tools.assistant_schedule_add!.execute('t1', {
+      name: 'quota-harvest tick',
+      command: 'quota-harvest tick',
+      cron: '*/30 * * * *',
+      cwd: '/srv/qh',
+      timeoutSeconds: 120,
+      notifyOn: 'failure',
+    });
+    expect(r.isError).toBeUndefined();
+    const { jobs } = readSchedule(folder);
+    expect(jobs[0]).toMatchObject({
+      name: 'quota-harvest tick',
+      type: 'command',
+      command: 'quota-harvest tick',
+      cron: '*/30 * * * *',
+      cwd: '/srv/qh',
+      timeoutSeconds: 120,
+      notify: { on: 'failure' },
+      enabled: true,
+      originSessionId: 'coding-session',
+      originCwd: otherCwd,
+    });
+    expect(jobs[0]).not.toHaveProperty('mode');
+    expect(jobs[0]).not.toHaveProperty('prompt');
+    expect(r.content[0]!.text).toContain('command `quota-harvest tick`');
+    expect(r.content[0]!.text).not.toContain('undefined');
+  });
+
+  it.each([
+    ['both prompt and command', { name: 'x', at: 'now', mode: 'inline', prompt: 'p', command: 'true' }],
+    ['neither prompt nor command', { name: 'x', at: 'now', mode: 'inline' }],
+    ['a relative cwd', { name: 'x', at: 'now', command: 'true', cwd: 'rel' }],
+    ['a bad notifyOn', { name: 'x', at: 'now', command: 'true', notifyOn: 'sometimes' }],
+    ['a mode on a command', { name: 'x', at: 'now', command: 'true', mode: 'inline' }],
+  ])('bad command input (%s) is an isError result and writes nothing', async (_label, params) => {
+    const { folder, tools } = await setup();
+    const r = await tools.assistant_schedule_add!.execute('t1', params);
+    expect(r.isError).toBe(true);
+    expect(fs.existsSync(scheduleFile(folder))).toBe(false);
+  });
+
+  it('the listing shows the command, its directory and the last exit code', async () => {
+    const { folder, tools, scheduler } = await setup();
+    const work = path.join(path.dirname(folder), 'work');
+    fs.mkdirSync(work);
+    await tools.assistant_schedule_add!.execute('t1', { name: 'Fails', command: 'echo nope; exit 2', at: 'now', cwd: work });
+    await scheduler.idle();
+    const r = await tools.assistant_schedule_list!.execute('t2', {});
+    const line = r.content[0]!.text.split('\n').find((l) => l.includes('"Fails"'))!;
+    expect(line).toContain('command `echo nope; exit 2`');
+    expect(line).toContain(`in ${work}`);
+    expect(line).toContain('last failed');
+    expect(line).toContain('exit 2');
+    expect(line).not.toContain('undefined');
+  });
+});
+
 describe('assistant_schedule_list / assistant_schedule_remove', () => {
   it("marks the caller's jobs and shows done and invalid entries with last / next run", async () => {
     const { folder, scheduler, stateDir } = await setup();
