@@ -127,7 +127,11 @@ Other subcommands:
 ```bash
 wherever service-status   # show whether the service is running
 wherever uninstall        # stop and remove the service
+wherever notify --title "CI is red" --body "main fails since 10:12"
+                          # push a notification through the running server's channels
 ```
+
+`wherever notify` reaches the server through `notify.sock` in its state dir (only the same user can connect; it exists while the assistant is active). It finds it with `--socket`, else `WHEREVER_NOTIFY_SOCKET` (set for every command job), else `<state dir>/notify.sock` (`WHEREVER_STATE_DIR`, else `WHEREVER_CONFIG_DIR`, else `~/.wherever`). Other options: `--body -` reads the body from stdin, `--session ID` makes a tap open that session (and marks it in Needs you), `--attach PATH` sends a file to Telegram, and `--url URL --token VALUE|@FILE` posts to `POST /assistant/notify` instead (only on a server with a token). Without the CLI, any program can POST `{"title": "...", "body": "..."}` to the socket, e.g. `curl --unix-socket "$WHEREVER_NOTIFY_SOCKET" -d '{"title":"hi"}' http://localhost/`. Exit codes: 0 delivered, 1 not delivered, 2 usage error.
 
 Install options:
 

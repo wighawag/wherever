@@ -122,6 +122,18 @@ describe('command jobs and wherever notify on a real server', () => {
     expect(runLog(stateDir).find((e) => e.jobId === 'longjob' && e.outcome === 'failed')).toMatchObject({ error: 'interrupted by shutdown' });
   }, 60_000);
 
+  it('active with a token: POST /assistant/notify needs the token, then reaches the dispatcher', async () => {
+    const root = tmp();
+    const { h } = await boot(root, { assistantFolder: path.join(root, 'assistant') }, undefined, { WHEREVER_TOKEN: 'sekret' });
+    const url = `http://127.0.0.1:${h.port}/assistant/notify`;
+    const body = JSON.stringify({ title: 'Hi', body: 'there' });
+    expect((await fetch(url, { method: 'POST', body, headers: { Authorization: 'Bearer wrong' } })).status).toBe(401);
+    const r = await fetch(url, { method: 'POST', body, headers: { Authorization: 'Bearer sekret' } });
+    // No device subscribed: the dispatcher's own answer.
+    expect(r.status).toBe(502);
+    expect(((await r.json()) as { error: string }).error).toMatch(/no device is subscribed/);
+  }, 60_000);
+
   it('assistantFolder unset, with a token: no socket; the route needs the token, then says not configured', async () => {
     const root = tmp();
     const { h, stateDir } = await boot(root, {}, undefined, { WHEREVER_TOKEN: 'sekret' });

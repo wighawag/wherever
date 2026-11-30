@@ -178,6 +178,19 @@ describe('wherever notify (CLI)', () => {
     ]);
   });
 
+  it('an explicit socket (what a command job is given) wins over the WHEREVER_URL env; --url wins over both', async () => {
+    const targets: any[] = [];
+    const send = async (target: any) => {
+      targets.push(target);
+      return { status: 200, json: { ok: true } };
+    };
+    const env = { WHEREVER_NOTIFY_SOCKET: '/run/x.sock', WHEREVER_URL: 'http://h' };
+    await runNotifyCommand(['--title', 'T'], { ...cliDeps({ env }), exists: () => true, send });
+    await runNotifyCommand(['--title', 'T', '--url', 'http://u'], { ...cliDeps({ env }), exists: () => true, send });
+    await runNotifyCommand(['--title', 'T'], { ...cliDeps({ env: { WHEREVER_URL: 'http://h' } }), exists: () => true, send });
+    expect(targets.map((t) => t.socketPath ?? t.url)).toEqual(['/run/x.sock', 'http://u', 'http://h']);
+  });
+
   it('defaults to <stateDir>/notify.sock and says what to do when it is missing (exit 1)', async () => {
     const err: string[] = [];
     const code = await runNotifyCommand(['--title', 'T'], { ...cliDeps({ stderr: (s) => err.push(s) }), exists: () => false });

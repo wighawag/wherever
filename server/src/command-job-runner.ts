@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -142,13 +143,16 @@ export function runCommand(opts: CommandRunOptions): CommandRunHandle {
   const terminate = () => {
     signalGroup('SIGTERM');
     if (killTimer) return;
-    killTimer = setTimeout(() => signalGroup('SIGKILL'), killGraceMs);
+    killTimer = setTimeout(() => {
+      if (groupAlive(child.pid)) signalGroup('SIGKILL');
+    }, killGraceMs);
     killTimer.unref?.();
   };
+  // A delay above 2^31-1 ms would fire at once: clamp (validation already refuses it).
   const timeoutTimer = setTimeout(() => {
     timedOut = true;
     terminate();
-  }, opts.timeoutMs);
+  }, Math.min(Math.max(0, opts.timeoutMs), 2 ** 31 - 1));
   timeoutTimer.unref?.();
 
   const done = new Promise<CommandRunResult>((resolve) => {
@@ -197,16 +201,42 @@ export function runCommand(opts: CommandRunOptions): CommandRunHandle {
   };
 }
 
-/** A job id as a single safe path segment. */
+/** Whether any process of the group `pgid` is still alive. */
+export function groupAlive(pgid: number | undefined): boolean {
+  if (pgid === undefined) return false;
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** A string as a single safe path segment. */
 function safeSegment(id: string): string {
   const s = id.replace(/[^A-Za-z0-9_.-]/g, '_').replace(/^\.+/, '_');
   return s || '_';
 }
 
+/** A job id as a folder name: sanitized, plus a short hash when sanitizing changed it (so `a/b` and `a_b` never share). */
+export function jobRunDirName(jobId: string): string {
+  const safe = safeSegment(jobId);
+  if (safe === jobId) return safe;
+  return `${safe}-${createHash('sha256').update(jobId).digest('hex').slice(0, 8)}`;
+}
+
+/** `<stateDir>/command-runs/<job id>/` (`jobRunDirName`). */
+export function commandRunDir(stateDir: string, jobId: string): string {
+  return path.join(stateDir, 'command-runs', jobRunDirName(jobId));
+}
+
 /** `<stateDir>/command-runs/<job id>/<scheduledFor>.log` (colons made path-safe). */
 export function commandRunLogPath(stateDir: string, jobId: string, scheduledForIso: string): string {
-  return path.join(stateDir, 'command-runs', safeSegment(jobId), `${safeSegment(scheduledForIso.replace(/:/g, '-'))}.log`);
+  return path.join(commandRunDir(stateDir, jobId), `${safeSegment(scheduledForIso.replace(/:/g, '-'))}.log`);
 }
+
+/** The marker of a run in progress (`{pid, scheduledFor}`), removed at completion: a leftover one means the server died mid-run. */
+export const RUNNING_MARKER = 'running.json';
 
 /** Keep only the newest `keep` run logs in `dir` (names sort by time). Never throws. */
 export function pruneRunLogs(dir: string, keep: number): void {

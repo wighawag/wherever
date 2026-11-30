@@ -29,8 +29,8 @@ export function defaultNotifySocketPath(stateDir: string): string {
 }
 
 export interface NotifyRequestDeps {
-  /** The notify backend while the assistant is active, else why not. */
-  access(): AssistantNotifyAccess;
+  /** The notify backend while the assistant is active, else why not (may wait for the channels to start). */
+  access(): AssistantNotifyAccess | Promise<AssistantNotifyAccess>;
   /** The assistant folder (the default `cwd`). */
   assistantFolder: string;
 }
@@ -61,7 +61,7 @@ export async function handleNotifyRequest(deps: NotifyRequestDeps, raw: unknown)
 
   let access: AssistantNotifyAccess;
   try {
-    access = deps.access();
+    access = await deps.access();
   } catch (err) {
     return { status: 503, json: { ok: false, error: (err as Error).message } };
   }
@@ -220,6 +220,8 @@ export async function startNotifySocket(sockPath: string, deps: NotifyRequestDep
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());
+        // A hung request must not hold up shutdown.
+        server.closeAllConnections();
         try {
           fs.unlinkSync(sockPath);
         } catch {}

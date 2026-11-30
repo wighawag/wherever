@@ -8,7 +8,7 @@ import { SessionPool, RELOADING_REFUSAL, getWhereverConfig, getWhereverCertsDir,
 import { readDrafts, addDraft, deleteDraft, validateDraftInput } from './drafts.js';
 import { canonicalPath, startAssistantFolder } from './assistant-folder.js';
 import { AssistantController } from './assistant-controller.js';
-import { AssistantScheduler, type CommandJobsConfig } from './assistant-scheduler.js';
+import { AssistantScheduler, parseCommandJobsConfig } from './assistant-scheduler.js';
 import { defaultNotifySocketPath, serveNotify, startNotifySocket, type NotifyRequestDeps, type NotifySocket } from './notify-endpoint.js';
 import { runNotifyCommand } from './commands/notify.js';
 import {
@@ -1216,27 +1216,6 @@ function scheduleGraceMs(minutes: unknown): number {
   return DEFAULT_GRACE_MS;
 }
 
-/**
- * `assistantCommandJobs` (ADR 0028), read at start: `enabled` defaults to true;
- * a timeout or cap that is not a number > 0 is ignored with a warning.
- */
-function commandJobsConfig(raw: unknown): CommandJobsConfig {
-  if (raw === undefined || raw === null) return {};
-  if (typeof raw !== 'object' || Array.isArray(raw)) {
-    console.warn(`[wherever] ignoring assistantCommandJobs=${JSON.stringify(raw)} (not an object)`);
-    return {};
-  }
-  const r = raw as Record<string, unknown>;
-  const out: CommandJobsConfig = {};
-  if (r.enabled === false) out.enabled = false;
-  for (const k of ['defaultTimeoutSeconds', 'maxOutputBytes'] as const) {
-    if (r[k] === undefined) continue;
-    if (typeof r[k] === 'number' && Number.isFinite(r[k]) && (r[k] as number) > 0) out[k] = r[k] as number;
-    else console.warn(`[wherever] ignoring assistantCommandJobs.${k}=${JSON.stringify(r[k])} (not a number > 0)`);
-  }
-  return out;
-}
-
 async function main(): Promise<void> {
   const { port, host, socket, token, tokenSource, idleTimeout, sslKey, sslCert, noSsl, httpLocalhostFallbackPort, debug, telegramTokenEnv } = parseArgs();
   debugEnabled = debug;
@@ -1403,9 +1382,22 @@ async function main(): Promise<void> {
   // assistant is active (configured AND this server holds the folder lock), so
   // with `assistantFolder` unset or refused there is no timer and nothing is
   // written to the state dir.
-  // The companion notify socket (notify-endpoint.ts, ADR 0028), bound below once
-  // the channels are up; command jobs get its path in WHEREVER_NOTIFY_SOCKET.
+  // The companion notify socket (notify-endpoint.ts, ADR 0028), bound below
+  // before the scheduler starts; command jobs get its path in WHEREVER_NOTIFY_SOCKET.
   let notifySocket: NotifySocket | null = null;
+  // The channels start AFTER the scheduler: a notification asked for in the
+  // first moments (a boot catch-up job failing at once, `wherever notify` from
+  // it) waits for them, bounded, instead of being dropped.
+  let markChannelsReady: () => void = () => {};
+  const channelsReadyPromise = new Promise<void>((resolve) => {
+    markChannelsReady = resolve;
+  });
+  const channelsReady = async (): Promise<ChannelDispatcher | null> => {
+    if (!channelDispatcher) {
+      await Promise.race([channelsReadyPromise, new Promise((r) => setTimeout(r, 30_000).unref?.())]);
+    }
+    return channelDispatcher;
+  };
   const assistantScheduler = assistantController && assistant.status.folder
     ? new AssistantScheduler({
         folder: assistant.status.folder,
@@ -1423,11 +1415,11 @@ async function main(): Promise<void> {
         },
         // Command jobs (ADR 0028): run with no turn; their notifications go
         // through the dispatcher, which starts after the scheduler (read lazily).
-        commandJobs: commandJobsConfig(getWhereverConfig().assistantCommandJobs),
-        notify: (n) =>
-          channelDispatcher
-            ? channelDispatcher.notify(n)
-            : Promise.resolve({ ok: false as const, error: 'the assistant channels are still starting', deliveries: [] }),
+        commandJobs: parseCommandJobsConfig(getWhereverConfig().assistantCommandJobs),
+        notify: async (n) => {
+          const dispatcher = await channelsReady();
+          return dispatcher ? dispatcher.notify(n) : { ok: false as const, error: 'the assistant channels are still starting', deliveries: [] };
+        },
         commandEnv: (): Record<string, string> => (notifySocket ? { WHEREVER_NOTIFY_SOCKET: notifySocket.path } : {}),
       })
     : null;
@@ -1438,10 +1430,12 @@ async function main(): Promise<void> {
   const notifyDeps: NotifyRequestDeps | null = assistant.status.active && assistant.status.folder
     ? {
         assistantFolder: assistant.status.folder,
-        access: () =>
-          notifyBackend
+        access: async () => {
+          if (!notifyBackend) await channelsReady();
+          return notifyBackend
             ? { ok: true as const, backend: notifyBackend }
-            : { ok: false as const, error: 'the assistant channels are still starting; try again in a moment' },
+            : { ok: false as const, error: 'the assistant channels are still starting; try again in a moment' };
+        },
       }
     : null;
   // Bound BEFORE the scheduler starts, so a job fired by its first tick (a
@@ -1538,6 +1532,7 @@ async function main(): Promise<void> {
       },
     };
   }
+  markChannelsReady();
   // wherever as a shipmates host (shipmates-service.ts): the attention inbox and
   // presence on every dashboard (`shipmates_update`), and every open item pushed
   // once through the channels above, a Telegram reply to one answering it. It

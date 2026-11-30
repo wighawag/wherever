@@ -28,7 +28,7 @@ export const ASSISTANT_SCHEDULE_ADD_TEXT: AssistantToolText = {
   name: 'assistant_schedule_add',
   label: 'Assistant: Schedule',
   description:
-    "Schedule a job for the wherever assistant. Every job belongs to the assistant and RUNS AS the assistant, " +
+    "Schedule a job for the wherever assistant. Every job belongs to the assistant, and a prompt job RUNS AS the assistant, " +
     'in its own folder, whichever session schedules it: this session is recorded only as the origin (context ' +
     'the job receives), never as where it runs. Give exactly one of `cron` (5-field, recurring: minute hour ' +
     'day-of-month month day-of-week) or `at` (one-shot: an ISO 8601 date-time, or "now"). Leave `tz` unset so ' +

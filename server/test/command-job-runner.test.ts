@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { commandRunLogPath, pruneRunLogs, runCommand } from '../src/command-job-runner.ts';
+import { commandRunLogPath, jobRunDirName, pruneRunLogs, runCommand } from '../src/command-job-runner.ts';
 
 /**
  * The command-job runner (ADR 0028): a real `/bin/sh -c` in its own process
@@ -114,6 +114,12 @@ describe('run logs', () => {
     expect(p.startsWith('/state/command-runs/')).toBe(true);
     expect(path.relative('/state/command-runs', p).split(path.sep)).toHaveLength(2);
     expect(p).not.toContain('..');
+  });
+
+  it('ids that sanitize alike get distinct folders', () => {
+    expect(jobRunDirName('tick')).toBe('tick');
+    expect(jobRunDirName('a/b')).not.toBe(jobRunDirName('a_b'));
+    expect(jobRunDirName('a/b')).toMatch(/^a_b-[0-9a-f]{8}$/);
   });
 
   it('pruneRunLogs keeps only the newest N', () => {

@@ -6,6 +6,7 @@ import {
   RunLog,
   ScheduleStore,
   UserTimezone,
+  MAX_COMMAND_TIMEOUT_SECONDS,
   effectiveTimeZone,
   isCommandJob,
   jobTimeSpec,
@@ -21,8 +22,12 @@ import {
 } from './assistant-schedule.js';
 import type { ChannelNotification, NotifyOutcome } from './assistant-channels.js';
 import {
+  DEFAULT_KILL_GRACE_MS,
   DEFAULT_MAX_OUTPUT_BYTES,
+  RUNNING_MARKER,
+  commandRunDir,
   commandRunLogPath,
+  groupAlive,
   pruneRunLogs,
   runCommand,
   type CommandRunHandle,
@@ -167,6 +172,31 @@ export interface CommandJobsConfig {
 }
 
 export const DEFAULT_COMMAND_TIMEOUT_SECONDS = 600;
+
+/**
+ * `assistantCommandJobs` from the config (read at start): `enabled` defaults to
+ * true; a timeout or cap that is not a number > 0 (a timeout above
+ * `MAX_COMMAND_TIMEOUT_SECONDS`) is ignored with a warning.
+ */
+export function parseCommandJobsConfig(raw: unknown, warn: (m: string) => void = (m) => console.warn(m)): CommandJobsConfig {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    warn(`[wherever] ignoring assistantCommandJobs=${JSON.stringify(raw)} (not an object)`);
+    return {};
+  }
+  const r = raw as Record<string, unknown>;
+  const out: CommandJobsConfig = {};
+  if (r.enabled === false) out.enabled = false;
+  else if (r.enabled !== undefined && r.enabled !== true) warn(`[wherever] ignoring assistantCommandJobs.enabled=${JSON.stringify(r.enabled)} (not true or false)`);
+  for (const k of ['defaultTimeoutSeconds', 'maxOutputBytes'] as const) {
+    const v = r[k];
+    if (v === undefined) continue;
+    const max = k === 'defaultTimeoutSeconds' ? MAX_COMMAND_TIMEOUT_SECONDS : Number.MAX_SAFE_INTEGER;
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= max) out[k] = v;
+    else warn(`[wherever] ignoring assistantCommandJobs.${k}=${JSON.stringify(v)} (not a number > 0${k === 'defaultTimeoutSeconds' ? ` and <= ${max}` : ''})`);
+  }
+  return out;
+}
 /** Run output files kept per command job (`<stateDir>/command-runs/<id>/`). */
 export const COMMAND_RUN_LOGS_KEPT = 20;
 /** The refusal recorded for a command job while command jobs are disabled. */
@@ -231,6 +261,8 @@ export class AssistantScheduler {
   private jobSessions = new Map<string, string>();
   /** Command jobs running now, by job id (one run per job at a time). */
   private runningCommands = new Map<string, CommandRunHandle>();
+  /** Their completion bookkeeping (what `shutdown()` waits for). */
+  private commandTasks = new Set<Promise<unknown>>();
   private readonly commandJobs: CommandJobsConfig;
   private readonly notifyPort?: (n: ChannelNotification) => Promise<NotifyOutcome>;
   private readonly commandEnv?: () => Record<string, string>;
@@ -263,6 +295,7 @@ export class AssistantScheduler {
     for (const e of this.runLog.all()) {
       if (e.mode === 'isolated' && e.sessionFile) this.jobSessions.set(e.sessionFile, e.jobId);
     }
+    this.reapOrphanedCommands();
     this.unsubscribe = this.pool.subscribeEvents((file, event) => this.handleEvent(file, event));
     return this.tick();
   }
@@ -280,16 +313,73 @@ export class AssistantScheduler {
    * after the grace) and wait for them, bounded; each is recorded `failed`
    * ("interrupted by shutdown"). No command job outlives the server.
    */
-  async shutdown(maxWaitMs = 7_000): Promise<void> {
+  async shutdown(maxWaitMs = DEFAULT_KILL_GRACE_MS + 3_000): Promise<void> {
     this.stop();
     const running = [...this.runningCommands.values()];
     if (running.length === 0) return;
     console.log(`[wherever] assistant scheduler: stopping ${running.length} running command job(s)`);
     for (const h of running) h.kill();
     await Promise.race([
-      Promise.allSettled([...this.work]),
+      Promise.allSettled([...this.commandTasks]),
       new Promise((resolve) => setTimeout(resolve, maxWaitMs).unref?.()),
     ]);
+  }
+
+  /**
+   * A server that died mid-run (crash, SIGKILL, OOM) leaves the command's
+   * process group running, detached, and its run marker behind. At start, kill
+   * every such group (SIGTERM, SIGKILL after the grace) and record the run
+   * `failed`, so a job never runs twice at once across a restart. A marker from
+   * another boot is only removed (its pid means nothing now). A live process
+   * group id cannot be reused by the kernel, so a group still alive under the
+   * recorded id is that run's.
+   */
+  private reapOrphanedCommands(): void {
+    const root = path.join(this.stateDir, 'command-runs');
+    let dirs: string[];
+    try {
+      dirs = fs.readdirSync(root);
+    } catch {
+      return;
+    }
+    const bootId = currentBootId();
+    for (const d of dirs) {
+      const marker = path.join(root, d, RUNNING_MARKER);
+      let m: { jobId?: unknown; pid?: unknown; scheduledFor?: unknown; bootId?: unknown };
+      try {
+        m = JSON.parse(fs.readFileSync(marker, 'utf8'));
+      } catch {
+        continue;
+      }
+      try {
+        fs.rmSync(marker, { force: true });
+      } catch {}
+      if (typeof m.jobId !== 'string' || typeof m.pid !== 'number' || typeof m.scheduledFor !== 'string') continue;
+      const sameBoot = !bootId || !m.bootId || m.bootId === bootId;
+      const alive = sameBoot && groupAlive(m.pid);
+      if (alive) {
+        const pgid = m.pid;
+        console.warn(`[wherever] assistant scheduler: command job "${m.jobId}" was still running from before the restart (process group ${pgid}); stopping it`);
+        try {
+          process.kill(-pgid, 'SIGTERM');
+        } catch {}
+        setTimeout(() => {
+          if (groupAlive(pgid)) {
+            try {
+              process.kill(-pgid, 'SIGKILL');
+            } catch {}
+          }
+        }, DEFAULT_KILL_GRACE_MS).unref?.();
+      }
+      this.requireRunLog().append({
+        jobId: m.jobId,
+        time: new Date(this.clock.now()).toISOString(),
+        scheduledFor: m.scheduledFor,
+        mode: 'command',
+        outcome: 'failed',
+        error: alive ? 'the server stopped while it ran; killed at restart' : 'the server stopped while it ran',
+      });
+    }
   }
 
   /** Ids of the command jobs running now (tests, status). */
@@ -588,9 +678,19 @@ export class AssistantScheduler {
       return;
     }
     this.runningCommands.set(job.id, handle);
+    const marker = path.join(commandRunDir(this.stateDir, job.id), RUNNING_MARKER);
+    if (handle.pid !== undefined) {
+      try {
+        fs.mkdirSync(path.dirname(marker), { recursive: true });
+        fs.writeFileSync(marker, JSON.stringify({ jobId: job.id, pid: handle.pid, scheduledFor: scheduledIso, bootId: currentBootId() }) + '\n');
+      } catch {}
+    }
     const task = handle.done
       .then(async (r) => {
         this.runningCommands.delete(job.id);
+        try {
+          fs.rmSync(marker, { force: true });
+        } catch {}
         pruneRunLogs(path.dirname(logFile), COMMAND_RUN_LOGS_KEPT);
         const ok = r.exitCode === 0 && !r.timedOut && !r.interrupted && !r.error;
         const error = ok ? undefined : describeCommandFailure(r, timeoutSeconds);
@@ -616,6 +716,8 @@ export class AssistantScheduler {
         console.error(`[wherever] assistant scheduler: command job "${job.id}" bookkeeping failed: ${errMessage(err)}`);
       });
     this.track_(task);
+    this.commandTasks.add(task);
+    void task.finally(() => this.commandTasks.delete(task));
   }
 
   /** The command's directory: its `cwd`; else its origin folder while that exists; else the assistant folder. */
@@ -824,6 +926,15 @@ export function formatScheduledPrompt(job: ScheduleJob): string {
   if (job.originCwd) context.push(`from ${job.originCwd}`);
   if (job.originSessionId) context.push(`session ${job.originSessionId}`);
   return `[schedule:${job.name}]${context.length > 0 ? ` (${context.join(', ')})` : ''} ${prompt}`;
+}
+
+/** This boot's id (Linux), so a run marker from before a reboot is never taken for a live run; null elsewhere. */
+function currentBootId(): string | null {
+  try {
+    return fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 /** Why a command run is a failure, in words (the run log's `error`, the notification body). */

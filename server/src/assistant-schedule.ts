@@ -45,6 +45,9 @@ export const DEFAULT_GRACE_MS = 60 * 60 * 1000;
 
 export type JobMode = 'inline' | 'isolated';
 
+/** The longest command-job timeout: a timer delay above 2^31-1 ms would fire at once. */
+export const MAX_COMMAND_TIMEOUT_SECONDS = 2_147_483;
+
 /** `prompt` (absent = prompt): an assistant turn. `command`: a shell command run with no turn (ADR 0028). */
 export type JobType = 'prompt' | 'command';
 
@@ -125,8 +128,11 @@ export function validateJob(raw: unknown): { ok: true; job: ScheduleJob; cron?: 
     // A command job: no session, so no mode and no prompt (both ignored if present).
     if (!isNonEmptyString(r.command)) errors.push('"command" must be a non-empty string');
     if (r.cwd !== undefined && (typeof r.cwd !== 'string' || !path.isAbsolute(r.cwd))) errors.push('"cwd" must be an absolute path');
-    if (r.timeoutSeconds !== undefined && !(typeof r.timeoutSeconds === 'number' && Number.isFinite(r.timeoutSeconds) && r.timeoutSeconds > 0)) {
-      errors.push('"timeoutSeconds" must be a number > 0');
+    if (
+      r.timeoutSeconds !== undefined &&
+      !(typeof r.timeoutSeconds === 'number' && Number.isFinite(r.timeoutSeconds) && r.timeoutSeconds > 0 && r.timeoutSeconds <= MAX_COMMAND_TIMEOUT_SECONDS)
+    ) {
+      errors.push(`"timeoutSeconds" must be a number > 0 and at most ${MAX_COMMAND_TIMEOUT_SECONDS} (about 24 days)`);
     }
     if (r.notify !== undefined) {
       const n = r.notify as Record<string, unknown> | null;

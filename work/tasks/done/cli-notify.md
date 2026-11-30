@@ -22,4 +22,6 @@ A `wherever notify --title T [--body B]` subcommand any process of the server's 
 
 - Socket path: the state dir, not `$XDG_RUNTIME_DIR`. On a service install the state dir (e.g. `/var/lib/wherever`) is not the user shell's default `~/.wherever`, so a shell outside a command job must set `WHEREVER_NOTIFY_SOCKET` (or `WHEREVER_STATE_DIR`); command jobs get it set by the server. `$XDG_RUNTIME_DIR` was rejected because it can vanish when the user's last login session ends.
 - `markYourTurn` defaults to true only when `--session` is given (a script has no session of its own to mark).
+- An explicit socket (`--socket`, `WHEREVER_NOTIFY_SOCKET`) wins over the `WHEREVER_URL` env var (a command job given the socket must not be diverted to HTTP without a token); `--url` wins over everything.
+- The socket's handler waits (bounded) for the channels when asked before they are up, and shutdown closes its open connections so a hung client cannot stall it.
 - No `--source` flag: the source is the caller's folder name (or the job's origin folder with `--job` / `WHEREVER_JOB_ID`), as for the tool.

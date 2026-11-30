@@ -10,8 +10,8 @@ import path from 'node:path';
  * Transport: the server's companion unix socket (same user only, no token):
  * `--socket`, else `WHEREVER_NOTIFY_SOCKET` (set for every command job), else
  * `<stateDir>/notify.sock`, the state dir resolved exactly as the server does.
- * With `--url` (or `WHEREVER_URL`), it posts to `<url>/assistant/notify` with
- * the server token instead (`--token value|@file`, else `WHEREVER_TOKEN`, else
+ * With `--url` (or, when no socket is given explicitly, `WHEREVER_URL`), it
+ * posts to `<url>/assistant/notify` with the server token instead (`--token value|@file`, else `WHEREVER_TOKEN`, else
  * `WHEREVER_TOKEN_FILE`).
  *
  * Exit codes: 0 delivered; 1 not delivered (the server's error is printed);
@@ -134,7 +134,10 @@ export async function runNotifyCommand(argv: string[], deps: NotifyCliDeps): Pro
   };
 
   let target: NotifyTarget;
-  const url = p.url ?? (deps.env.WHEREVER_URL || undefined);
+  // `--url` wins; then an explicit socket (`--socket`, WHEREVER_NOTIFY_SOCKET:
+  // what a command job is given) over the WHEREVER_URL env var.
+  const explicitSocket = p.socket ?? (deps.env.WHEREVER_NOTIFY_SOCKET || undefined);
+  const url = p.url ?? (explicitSocket ? undefined : deps.env.WHEREVER_URL || undefined);
   if (url) {
     let token: string | undefined;
     try {
@@ -145,7 +148,7 @@ export async function runNotifyCommand(argv: string[], deps: NotifyCliDeps): Pro
     }
     target = { kind: 'url', url, ...(token ? { token } : {}) };
   } else {
-    const socketPath = p.socket ?? (deps.env.WHEREVER_NOTIFY_SOCKET || path.join(deps.stateDir, 'notify.sock'));
+    const socketPath = explicitSocket ?? path.join(deps.stateDir, 'notify.sock');
     if (!exists(socketPath)) {
       deps.stderr(
         `wherever notify: no notify socket at ${socketPath}. Is a wherever server with an ACTIVE assistant running as this user? ` +

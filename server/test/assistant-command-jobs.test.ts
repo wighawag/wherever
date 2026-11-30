@@ -6,12 +6,14 @@ import { validateJob } from '../src/assistant-schedule.ts';
 import {
   AssistantScheduler,
   COMMAND_JOBS_DISABLED_ERROR,
+  parseCommandJobsConfig,
   type SchedulerClock,
   type SchedulerControllerPort,
   type SchedulerPoolPort,
 } from '../src/assistant-scheduler.ts';
 import type { ChannelNotification, NotifyOutcome } from '../src/assistant-channels.ts';
-import type { CommandRunHandle, CommandRunOptions } from '../src/command-job-runner.ts';
+import { RUNNING_MARKER, commandRunDir, type CommandRunHandle, type CommandRunOptions } from '../src/command-job-runner.ts';
+import { spawn } from 'node:child_process';
 
 /**
  * Scheduled COMMAND jobs (ADR 0028): validation of `type: "command"` entries,
@@ -118,6 +120,9 @@ describe('validateJob: command entries', () => {
     expect(errs({ type: 'command' })).toEqual([expect.stringMatching(/"command"/)]);
     expect(errs({ type: 'command', command: 'x', cwd: 'rel' })).toEqual([expect.stringMatching(/"cwd"/)]);
     expect(errs({ type: 'command', command: 'x', timeoutSeconds: 0 })).toEqual([expect.stringMatching(/timeoutSeconds/)]);
+    // Above 2^31-1 ms a timer fires at once: refused, not silently instant.
+    expect(errs({ type: 'command', command: 'x', timeoutSeconds: 3_000_000 })).toEqual([expect.stringMatching(/timeoutSeconds/)]);
+    expect(errs({ type: 'command', command: 'x', timeoutSeconds: 2_147_483 })).toEqual([]);
     expect(errs({ type: 'command', command: 'x', notify: { on: 'sometimes' } })).toEqual([expect.stringMatching(/notify\.on/)]);
     expect(errs({ type: 'shell', mode: 'inline', prompt: 'p' })).toEqual([expect.stringMatching(/"type"/)]);
   });
@@ -127,6 +132,19 @@ describe('validateJob: command entries', () => {
     expect(v.ok ? [] : v.errors).toEqual([expect.stringMatching(/mode/), expect.stringMatching(/prompt/)]);
     const p = validateJob({ id: 'a', name: 'A', at: 'now', enabled: true, type: 'prompt', mode: 'inline', prompt: 'x' });
     expect(p.ok && p.job).toEqual({ id: 'a', name: 'A', at: 'now', enabled: true, mode: 'inline', prompt: 'x' });
+  });
+});
+
+describe('parseCommandJobsConfig', () => {
+  it('defaults, the kill switch, and bad values ignored with a warning', () => {
+    const warnings: string[] = [];
+    const w = (m: string) => warnings.push(m);
+    expect(parseCommandJobsConfig(undefined, w)).toEqual({});
+    expect(parseCommandJobsConfig({ enabled: false, defaultTimeoutSeconds: 30, maxOutputBytes: 5000 }, w)).toEqual({ enabled: false, defaultTimeoutSeconds: 30, maxOutputBytes: 5000 });
+    expect(warnings).toEqual([]);
+    expect(parseCommandJobsConfig({ enabled: 'no', defaultTimeoutSeconds: 9e9, maxOutputBytes: -1 }, w)).toEqual({});
+    expect(warnings).toHaveLength(3);
+    expect(parseCommandJobsConfig('yes', w)).toEqual({});
   });
 });
 
@@ -232,6 +250,34 @@ describe('AssistantScheduler: command jobs', () => {
     await scheduler.idle();
     expect(fs.existsSync(marker)).toBe(false);
     expect(runLog(stateDir)).toEqual([expect.objectContaining({ jobId: 'off', outcome: 'refused', error: COMMAND_JOBS_DISABLED_ERROR })]);
+  });
+
+  it('a run left by a crashed server is killed at start and recorded failed (never two at once)', async () => {
+    const { scheduler, stateDir } = setup({ jobs: [] });
+    // A "previous server" left this group running, detached, with its marker.
+    const orphan = spawn('/bin/sh', ['-c', 'sleep 30'], { detached: true, stdio: 'ignore' });
+    cleanups.push(() => {
+      try {
+        process.kill(-orphan.pid!, 'SIGKILL');
+      } catch {}
+    });
+    const dir = commandRunDir(stateDir, 'qh/tick');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, RUNNING_MARKER), JSON.stringify({ jobId: 'qh/tick', pid: orphan.pid, scheduledFor: '2026-06-01T09:30:00.000Z' }));
+    const exited = new Promise((r) => orphan.once('exit', r));
+    await scheduler.start();
+    await exited;
+    expect(fs.existsSync(path.join(dir, RUNNING_MARKER))).toBe(false);
+    expect(runLog(stateDir)).toEqual([
+      expect.objectContaining({ jobId: 'qh/tick', outcome: 'failed', mode: 'command', scheduledFor: '2026-06-01T09:30:00.000Z', error: 'the server stopped while it ran; killed at restart' }),
+    ]);
+  });
+
+  it('a completed run leaves no marker', async () => {
+    const { scheduler, stateDir } = setup({ jobs: [cmd('m', 'true')] });
+    await scheduler.start();
+    await scheduler.idle();
+    expect(fs.readdirSync(commandRunDir(stateDir, 'm')).filter((n) => n === RUNNING_MARKER)).toEqual([]);
   });
 
   it('shutdown kills a running command and records it failed (interrupted), without notifying', async () => {
