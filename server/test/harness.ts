@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,6 +22,16 @@ const serverEntry =
 // we hold IS the process we need to kill.
 const tsxBin = process.env.WHEREVER_TSX_BIN ?? path.resolve(serverDir, 'node_modules/.bin/tsx');
 
+// Native Windows (the informational CI job in windows.yml): `.bin/tsx` is a
+// POSIX shell script there, which spawn() cannot execute, and there are no
+// process groups. So run tsx's CLI with this node, and kill the TREE with
+// taskkill instead of signalling a negative pid.
+const isWindows = process.platform === 'win32';
+const tsxCommand: [string, string[]] =
+  isWindows && !process.env.WHEREVER_TSX_BIN
+    ? [process.execPath, [path.resolve(serverDir, 'node_modules/tsx/dist/cli.mjs')]]
+    : [tsxBin, []];
+
 // Every live harness server, so a crashing/interrupted test run cannot leak one.
 // cleanup() is the normal path; these hooks are the backstop for the abnormal one
 // (an uncaught throw in a test file, or the runner killing the worker), where
@@ -30,6 +40,10 @@ const liveServers = new Set<number>();
 let exitHooksInstalled = false;
 
 function killGroup(pid: number, sig: NodeJS.Signals): void {
+  if (isWindows) {
+    spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
+    return;
+  }
   // Negative pid targets the whole process group (the child is detached, so it
   // leads its own group and pgid === pid). Falls back to the bare pid if the
   // group is already gone.
@@ -150,15 +164,16 @@ export async function startHarness(opts?: HarnessOptions): Promise<Harness> {
   const port = await freePort();
 
   const child: ChildProcess = spawn(
-    tsxBin,
+    tsxCommand[0],
     // `start` is required: bare invocation prints usage and exits (the server is
     // reached only via the explicit `start` verb, see dispatch() in index.ts).
-    [serverEntry, 'start', '--port', String(port), '--host', '127.0.0.1', '--no-ssl'],
+    [...tsxCommand[1], serverEntry, 'start', '--port', String(port), '--host', '127.0.0.1', '--no-ssl'],
     {
       cwd: serverDir,
       // Own process group, so cleanup() can signal the server AND anything it
-      // spawned in one shot, instead of leaving strays behind.
-      detached: true,
+      // spawned in one shot, instead of leaving strays behind. (On Windows it
+      // would open a console instead; killGroup uses taskkill /T there.)
+      detached: !isWindows,
       env: {
         ...process.env,
         // Isolation: the harness runs the server with NO token/SSL (see the doc

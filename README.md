@@ -73,6 +73,8 @@ When [shipmates](https://github.com/wighawag/shipmates) is installed, your sessi
 
 There are two ways to install and run Wherever: **Quick Install via NPM** (recommended for users), or **Local Development Setup** (for active contributors).
 
+Wherever runs on **Linux** and **macOS**. On **Windows**, run it inside **WSL2**: there it is a regular Linux install (the steps below, `wherever install` included), and the dashboard opens in your Windows browser at `https://localhost:31415`. Native Windows is not supported, because agents work far better with the Linux tooling WSL2 gives them. See [Wherever on Windows (via WSL2)](docs/windows.md) for setup, keeping it running when no terminal is open, and phone access.
+
 ### Method A: Quick Install (via NPM) 🚀
 
 No cloning or local compiling required. Requires Node.js 22.19 or later.
@@ -104,7 +106,7 @@ Instead of keeping a terminal open, you can install Wherever as a background ser
 wherever install
 ```
 
-This installs and starts a per-user service (a **systemd** user unit on Linux, or a **launchd** LaunchAgent on macOS). It also adds the terminal bridge extension (`@wherever-dev/pi`) to `~/.pi/agent/settings.json` for you (unless it is already configured, or you pass `--no-pi-config`), so a terminal `pi`, if you use one, is [mirrored](#6-mirror-a-terminal-session-optional) automatically.
+This installs and starts a per-user service (a **systemd** user unit on Linux and in WSL2, or a **launchd** LaunchAgent on macOS). It also adds the terminal bridge extension (`@wherever-dev/pi`) to `~/.pi/agent/settings.json` for you (unless it is already configured, or you pass `--no-pi-config`), so a terminal `pi`, if you use one, is [mirrored](#6-mirror-a-terminal-session-optional) automatically.
 
 Server flags are baked into the service, so you can pass them through at install time:
 
@@ -196,7 +198,7 @@ The service runs a fixed path to the installed `wherever-dev` package, so updati
 
 > If you run Wherever from a source checkout (Method B below) rather than the published package, the service, if you installed one, still points at the global package path, not your repo. Rebuild + run your local server directly (or reinstall pointing at your build) to test local changes.
 
-> On Linux user services, run `loginctl enable-linger $USER` if you want the service to keep running after you log out. Windows is not supported yet; run `wherever start` manually or use a tool like NSSM.
+> On Linux user services, run `loginctl enable-linger $USER` if you want the service to keep running after you log out. On Windows, install inside WSL2 (systemd must be on there; `wherever install` checks and says how), and note that WSL stops the whole distribution when nothing uses it: see [Keeping it running](docs/windows.md#keeping-it-running).
 
 > **Linux `PATH` / environment caveat (important).** A systemd **user** service does **not** source your login shell (`~/.profile`, `~/.bashrc`, `~/.config/fish/config.fish`, etc.). It inherits the **systemd user manager's** environment, which your desktop session imports separately, and it **snapshots that environment once at start** and never re-reads it. Two consequences follow:
 >
