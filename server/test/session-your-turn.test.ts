@@ -157,6 +157,27 @@ describe('YourTurnTracker', () => {
     expect(store.get(F)).toBeUndefined();
   });
 
+  it('marks a run whose blocking human_ask the human answers (humanAnswered mid-run), and clears the old mark', () => {
+    run('none');
+    changes = 0;
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, delivery(['agent']), null); // a spawn or agent wake started it
+    tracker.humanAnswered(F);
+    expect(store.get(F)).toBeUndefined();
+    expect(changes).toBe(1);
+    tracker.onEvent(F, reply('Released 0.3.0.'), null);
+    expect(store.get(F)?.preview).toBe('Released 0.3.0.');
+  });
+
+  it('humanAnswered outside a run does not mark the next agent run (the answer arrives as its own delivery)', () => {
+    tracker.humanAnswered(F);
+    expect(changes).toBe(0);
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, delivery(['agent']), null);
+    tracker.onEvent(F, reply('agent wake'), null);
+    expect(store.get(F)).toBeUndefined();
+  });
+
   it('keeps the mark through a later run that is not the human, and clears it on a human reply', () => {
     run('none');
     tracker.onEvent(F, start, null);

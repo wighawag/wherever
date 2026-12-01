@@ -284,7 +284,8 @@ export interface ShipmatesServiceOptions {
    * The human answered an item through wherever (web or Telegram): called with
    * the asking session's file, normalized. The host clears its "your turn"
    * mark, since the human has replied (the answer reaches the session as a
-   * shipmates delivery, which carries no web origin).
+   * shipmates delivery, which carries no web origin), and counts a running
+   * turn as the human's (a blocking `human_ask` got the answer as its result).
    */
   onHumanAnswered?(sessionFile: string): void;
   /** Leading + trailing throttle of `onUpdate`, like `sessions_updated` (default 2000 ms). */

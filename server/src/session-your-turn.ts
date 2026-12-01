@@ -37,6 +37,12 @@
 //   the words on, and the human is not waiting on this one. CLI-bridged
 //   sessions only see the `message_end` form (the bridge does not forward
 //   `entry_appended`).
+// - a run also MARKS the session when the human answers one of its inbox
+//   items WHILE the run is going (`humanAnswered`, from `ShipmatesService`'s
+//   `onHumanAnswered`): a blocking `human_ask` gets the answer as its tool
+//   result, so no shipmates delivery carries it, yet the rest of the run is
+//   the reply to it. Typical of a spawned worker, whose run an agent message
+//   started. An answer to an idle session reaches it as a delivery (above).
 // - every `assistant_notify` (even one no channel delivered) also MARKS the session its tap opens
 //   (`markNotified`, unless the call passes `markYourTurn: false`):
 //   `navigateSessionId` when given, else the calling session (for an isolated
@@ -53,8 +59,9 @@
 //   still not read the earlier answer (or the notified session's results).
 // - it is CLEARED by a human reply (a user message from the web or Telegram,
 //   or an answer to one of its shipmates questions from the web or Telegram:
-//   `ShipmatesService`'s `onHumanAnswered`, since that answer reaches the
-//   session as a shipmates delivery with no web origin), by the ✕ in Needs
+//   `ShipmatesService`'s `onHumanAnswered`, since that answer carries no web
+//   origin: a shipmates delivery for a non-blocking ask, the tool result for
+//   a blocking one), by the ✕ in Needs
 //   you (`POST /sessions/your-turn`), by closing the session, and by
 //   deleting it. Opening the session does not clear it, on purpose.
 //
@@ -342,6 +349,17 @@ export class YourTurnTracker {
     this.opts.store.mark(file, entry.at, entry.preview);
     this.opts.onChange?.();
     return entry;
+  }
+
+  /**
+   * The human answered one of this session's inbox items through wherever
+   * (header): a reply, so its mark goes; and when a run is going (a blocking
+   * `human_ask` got the answer as its tool result), that run is now theirs.
+   */
+  humanAnswered(sessionFile: string): void {
+    const file = normalizeSessionFile(sessionFile);
+    if (this.inRun.has(file)) this.humanRun.add(file);
+    if (this.opts.store.clear([file])) this.opts.onChange?.();
   }
 
   /** The session left the pool for good (deleted): drop its run state too. */

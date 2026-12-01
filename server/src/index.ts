@@ -1604,10 +1604,9 @@ async function main(): Promise<void> {
         autoReopen.onInbox(() => shipmates.snapshot().inbox);
       }
     },
-    // Answering the session's question is replying to it: clear its "your turn".
-    onHumanAnswered: (file) => {
-      if (yourTurnStore.clear([file])) broadcastSessionsUpdated();
-    },
+    // Answering the session's question is replying to it: clear its "your turn",
+    // and make a running turn (a blocking human_ask) the human's.
+    onHumanAnswered: (file) => yourTurn.humanAnswered(file),
     whereverStateDir: getWhereverStateDir(),
     // The same knob @shipmates/pi reads (its shared.ts), so one setting speeds up both.
     pollMs: Number(process.env.SHIPMATES_POLL_MS) || undefined,
