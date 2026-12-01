@@ -1,0 +1,229 @@
+name: windows
+
+# Windows support, in two jobs with different promises:
+#
+#   wsl2            THE SUPPORTED ROUTE, and a real gate. A WSL2 Ubuntu with
+#                   systemd on a Windows runner: build, a real pi turn against
+#                   the fake LLM, `npm install -g` of the packed tarball,
+#                   `wherever install` as a systemd user service, health from
+#                   Linux and from the Windows side over localhost, a restart,
+#                   memonaut and shipmates CLIs, a distro restart (the service
+#                   must come back on its own), then uninstall.
+#                   Driven by scripts/ci/wsl-smoke.sh; see docs/windows.md.
+#
+#   windows-native  NOT SUPPORTED, informational only: it never fails the run.
+#                   It measures how far native Windows gets (install, build,
+#                   server boot, a pi turn, the CLIs, the full server suite)
+#                   and writes the outcome table to the job summary. It also
+#                   checks the one native behaviour we do promise: the service
+#                   verbs point the user at WSL2.
+#
+# GitHub's windows-2025 image ships WSL2 (3.x, the Store package, which is what
+# runs systemd); windows-2022 only lists WSL1 enabled. Heavier than
+# the Linux suites, so it runs on main, weekly, by hand, and on PRs that touch
+# what it checks.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - '.github/workflows/windows.yml'
+      - 'scripts/ci/wsl-smoke.sh'
+      - 'server/src/commands/install.ts'
+      - 'server/test/harness.ts'
+      - 'server/package.json'
+      - 'pnpm-lock.yaml'
+      - 'docs/windows.md'
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DISTRO: Ubuntu-24.04
+
+jobs:
+  wsl2:
+    name: WSL2 (Ubuntu + systemd)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: wsl-bash {0}
+    steps:
+      # Keep LF endings: the smoke script runs under bash inside WSL.
+      - name: Disable CRLF conversion
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: Vampire/setup-wsl@v7
+        with:
+          distribution: Ubuntu-24.04
+          wsl-version: 2
+          wsl-shell-user: wsluser
+          additional-packages: curl ca-certificates xz-utils git openssl
+          # What a user sets (new Ubuntu installs ship it already). Replaces
+          # the image's default wsl.conf, so keep interop on explicitly.
+          wsl-conf: |
+            [boot]
+            systemd=true
+            [interop]
+            enabled=true
+            appendWindowsPath=false
+
+      # wsl.conf is read at distro boot: restart it so systemd becomes PID 1.
+      - name: Boot the distribution with systemd
+        shell: pwsh
+        run: |
+          wsl --version
+          wsl --list --verbose
+          wsl --shutdown
+          # is-system-running exits non-zero for `degraded`, which is fine here.
+          wsl -d $env:DISTRO -u root -- sh -c 'systemctl is-system-running --wait || true; echo "PID 1: $(ps -p 1 -o comm=)"'
+          wsl --list --verbose
+
+      # Without linger the user manager (and so the service) stops with the
+      # last session. docs/windows.md tells users to run the same.
+      - name: Enable linger for the user (as root)
+        shell: wsl-bash -u root {0}
+        run: loginctl enable-linger wsluser && loginctl show-user wsluser -p Linger
+
+      - name: Build (on the Linux filesystem)
+        run: |
+          SRC="$(wslpath -a '${{ github.workspace }}')"
+          bash "$SRC/scripts/ci/wsl-smoke.sh" build "$SRC"
+
+      - name: Server tests in WSL (real pi turn, unix socket, shipmates, memonaut)
+        run: bash "$HOME/wherever-ci/scripts/ci/wsl-smoke.sh" test
+
+      - name: Install as a systemd user service, reach it from Windows
+        run: bash "$HOME/wherever-ci/scripts/ci/wsl-smoke.sh" install
+
+      # The real-life event: the distro stops (all terminals closed, reboot,
+      # `wsl --shutdown`). Enabled + linger must bring the service back as soon
+      # as the distro boots again, with no `wherever start` by hand.
+      - name: Terminate the distribution
+        shell: pwsh
+        run: wsl --terminate $env:DISTRO
+
+      - name: Service comes back when the distribution boots
+        run: bash "$HOME/wherever-ci/scripts/ci/wsl-smoke.sh" healthy
+
+      - name: Uninstall
+        run: bash "$HOME/wherever-ci/scripts/ci/wsl-smoke.sh" uninstall
+
+      - name: Service journal
+        if: failure()
+        run: journalctl --user -u wherever --no-pager -n 200 || true
+
+  windows-native:
+    name: native Windows (informational)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        id: install
+        continue-on-error: true
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        id: build
+        continue-on-error: true
+        run: |
+          pnpm --filter ./client build
+          pnpm build
+
+      # The one native behaviour we promise: install/uninstall/status explain
+      # the WSL2 route and exit non-zero instead of half-installing.
+      - name: Service verbs point at WSL2
+        id: verbs
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          # Exit codes are checked by hand; do not let stderr abort the step.
+          $ErrorActionPreference = 'Continue'
+          foreach ($verb in 'install', 'uninstall', 'service-status') {
+            $out = node server/dist/index.js $verb 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 1) { throw "$verb exited $LASTEXITCODE, expected 1" }
+            if ($out -notmatch 'wsl --install') { throw "$verb did not mention WSL2:`n$out" }
+          }
+          Write-Host 'all three verbs point at WSL2'
+
+      - name: Server boots and answers /health
+        id: boot
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          # A throwaway config dir, so this never reads a real ~/.wherever.
+          $env:WHEREVER_CONFIG_DIR = Join-Path $env:RUNNER_TEMP 'wherever-config'
+          New-Item -ItemType Directory -Force $env:WHEREVER_CONFIG_DIR | Out-Null
+          $p = Start-Process node -ArgumentList 'server/dist/index.js','start','--port','31415','--no-ssl' `
+            -RedirectStandardOutput server.log -RedirectStandardError server.err -PassThru -NoNewWindow
+          try {
+            $ok = $false
+            foreach ($i in 1..60) {
+              try { Invoke-RestMethod http://127.0.0.1:31415/health | Out-Host; $ok = $true; break } catch { Start-Sleep 1 }
+            }
+            if (-not $ok) { throw 'server never became healthy' }
+            $html = (Invoke-WebRequest http://127.0.0.1:31415/ -UseBasicParsing).Content
+            if ($html -notmatch '<html') { throw 'GET / did not return the dashboard' }
+          } finally {
+            taskkill /PID $p.Id /T /F | Out-Null
+            Get-Content server.log, server.err -ErrorAction SilentlyContinue | Select-Object -Last 60
+          }
+
+      - name: A real pi turn (fake LLM)
+        id: turn
+        continue-on-error: true
+        run: pnpm --filter ./server exec vitest run test/round-trip.test.ts
+
+      - name: memonaut and shipmates CLIs
+        id: clis
+        continue-on-error: true
+        shell: pwsh
+        working-directory: server
+        run: |
+          node node_modules/memonaut/dist/cli.js index
+          if ($LASTEXITCODE) { throw "memonaut index exited $LASTEXITCODE" }
+          node node_modules/shipmates/dist/cli.js list --json
+          if ($LASTEXITCODE) { throw "shipmates list exited $LASTEXITCODE" }
+
+      - name: Full server suite
+        id: suite
+        continue-on-error: true
+        timeout-minutes: 30
+        run: pnpm --filter ./server exec vitest run --reporter=dot
+
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          $rows = @(
+            @('install', '${{ steps.install.outcome }}'),
+            @('build', '${{ steps.build.outcome }}'),
+            @('service verbs point at WSL2', '${{ steps.verbs.outcome }}'),
+            @('server boots, /health, dashboard', '${{ steps.boot.outcome }}'),
+            @('real pi turn (round-trip)', '${{ steps.turn.outcome }}'),
+            @('memonaut + shipmates CLIs', '${{ steps.clis.outcome }}'),
+            @('full server suite', '${{ steps.suite.outcome }}')
+          )
+          $md = "## Native Windows (informational, not supported)`n`n| check | outcome |`n|---|---|`n"
+          foreach ($r in $rows) { $md += "| $($r[0]) | $($r[1]) |`n" }
+          $md += "`nSupported route: WSL2 (see the wsl2 job and docs/windows.md).`n"
+          $md | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
