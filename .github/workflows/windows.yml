@@ -164,6 +164,8 @@ jobs:
             if ($out -notmatch 'wsl --install') { throw "$verb did not mention WSL2:`n$out" }
           }
           Write-Host 'all three verbs point at WSL2'
+          # The runner exits with the last native $LASTEXITCODE, which is the expected 1.
+          exit 0
 
       - name: Server boots and answers /health
         id: boot

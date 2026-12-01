@@ -132,16 +132,21 @@ cmd_install() {
   wait_healthy
 
   log "bundled CLIs run from the installed package"
-  local pkg
-  pkg="$(npm root -g)/wherever-dev"
-  node -e "
-    const {createRequire} = require('module');
-    const r = createRequire('$pkg/package.json');
-    for (const n of ['memonaut', 'shipmates']) console.log(n, r.resolve(n + '/package.json'));
-  "
-  local mem shp
-  mem=$(node -e "console.log(require('module').createRequire('$pkg/package.json').resolve('memonaut/dist/cli.js'))")
-  shp=$(node -e "console.log(require('module').createRequire('$pkg/package.json').resolve('shipmates/dist/cli.js'))")
+  # Found on disk, not through require.resolve: neither package exports its
+  # package.json or its cli. npm nests them under wherever-dev, or hoists them.
+  local root mem shp
+  root="$(npm root -g)"
+  cli_of() {
+    local d
+    for d in "$root/wherever-dev/node_modules/$1" "$root/$1"; do
+      if [ -f "$d/dist/cli.js" ]; then echo "$d/dist/cli.js"; return 0; fi
+    done
+    die "$1 is not installed with wherever-dev"
+  }
+  mem=$(cli_of memonaut)
+  shp=$(cli_of shipmates)
+  echo "memonaut: $mem"
+  echo "shipmates: $shp"
   node "$mem" index
   node "$mem" sql 'select count(*) as files from file limit 1'
   node "$shp" list --json
