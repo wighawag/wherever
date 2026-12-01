@@ -23,6 +23,7 @@ import {
   TelegramReplies,
   sendTelegramAttachment,
   splitTelegramText,
+  TELEGRAM_TEXT_LIMIT,
   type BotCall,
   type BotUpload,
   type TelegramToolCalls,
@@ -81,6 +82,8 @@ import type { ChannelFile, ChannelFileOutcome } from './assistant-channels.js';
  *   bot id (the token's numeric prefix): update ids are per bot, so an offset
  *   left by another bot is ignored rather than used to skip the new bot's updates.
  * - `assistant-telegram-pairing.json`: the paired user (`PairedUser`).
+ * - `assistant-telegram-settings.json` `{notifications, paused}`: the web's
+ *   toggles (`TelegramSettings`), written only once one is changed.
  * The one-time code lives in memory only (a restart issues a new one), so an
  * unpaired channel writes nothing until someone pairs.
  *
@@ -98,6 +101,33 @@ import type { ChannelFile, ChannelFileOutcome } from './assistant-channels.js';
 export const TELEGRAM_CHANNEL = 'telegram';
 export const TELEGRAM_OFFSET_FILE = 'assistant-telegram-offset.json';
 export const TELEGRAM_PAIRING_FILE = 'assistant-telegram-pairing.json';
+export const TELEGRAM_SETTINGS_FILE = 'assistant-telegram-settings.json';
+/** `{[ref]: text}` of each question's LAST part, so a close can edit it (`closeNotification`). */
+export const TELEGRAM_QUESTIONS_FILE = 'assistant-telegram-questions.json';
+
+/**
+ * The web's Telegram toggles (state dir, not the config: the web never writes
+ * the config, ADR 0006):
+ * - `notifications` false MUTES `assistant_notify` on Telegram (the 🔔
+ *   messages, shipmates questions included); the conversation is untouched.
+ * - `paused` true PAUSES the whole channel, keeping the pairing: nothing is
+ *   sent (no notification, no reply, no dropped report), and every message of
+ *   the paired user is answered `PAUSED_REPLY` and NOT kept for later.
+ */
+export interface TelegramSettings {
+  notifications: boolean;
+  paused: boolean;
+}
+export const DEFAULT_TELEGRAM_SETTINGS: TelegramSettings = { notifications: true, paused: false };
+
+/** The answer to the paired user's message while the channel is paused. */
+export const PAUSED_REPLY =
+  '⏸ Telegram is paused in wherever, so this message did not reach your assistant and was not kept. Resume it in the wherever settings, then send it again.';
+/** The toast of a button tap while paused (Telegram caps it at 200 characters). */
+export const PAUSED_TAP_TEXT = 'Telegram is paused in wherever: answer in the web, or resume Telegram in the settings.';
+/** `notify`'s error while muted or paused (the dispatcher skips the channel before it gets there). */
+export const NOTIFICATIONS_MUTED_ERROR = 'Telegram notifications are muted in the wherever settings';
+export const CHANNEL_PAUSED_ERROR = 'Telegram is paused in the wherever settings';
 export const TELEGRAM_API_BASE = 'https://api.telegram.org';
 
 /**
@@ -155,11 +185,13 @@ export function telegramMessageRef(chatId: number | string, messageId: number): 
 export const MEDIA_GROUP_DELAY_MS = 1200;
 
 /** What the web shows (`GET /config` `assistant.telegram`, beside `enabled`). */
-export type TelegramChannelStatus =
+export type TelegramChannelStatus = (
   | { state: 'starting'; bot: string | null; error?: string }
   | { state: 'unpaired'; code: string | null; bot: string | null; error?: string }
   | { state: 'paired'; user: { id: string; name?: string; source: 'config' | 'pairing' }; bot: string | null; error?: string }
-  | { state: 'error'; error: string; bot: string | null };
+  | { state: 'error'; error: string; bot: string | null }
+) &
+  TelegramSettings;
 
 export interface TelegramChannelOptions {
   token: string;
@@ -211,15 +243,42 @@ export function formatTelegramNotification(n: ChannelNotification, publicUrl?: s
   if (n.body && n.body.trim()) text += `\n\n${n.body.trim()}`;
   // Only a Telegram REPLY to this message answers (a plain message goes to the
   // assistant, which cannot know what it answers), so say how, here.
-  if (n.question) {
-    text += n.question.options.length
-      ? '\n\nTo answer here: tap a button below, or swipe this message to reply with your own answer.'
-      : '\n\nTo answer here: swipe this message (or long-press, Reply) and write your answer.';
-  }
+  if (n.question) text += `\n\n${n.question.options.length ? ANSWER_HERE_BUTTONS : ANSWER_HERE_REPLY}`;
   const link = sessionLink(publicUrl, n.navigate);
   if (link) text += `\n\n${link}`;
   return text;
 }
+
+export const ANSWER_HERE_BUTTONS = 'To answer here: tap a button below, or swipe this message to reply with your own answer.';
+export const ANSWER_HERE_REPLY = 'To answer here: swipe this message (or long-press, Reply) and write your answer.';
+
+/**
+ * A question's last part once it closed elsewhere: its "To answer here" hint
+ * replaced by `note` ("✅ Answered in the web inbox: ..."), else `note`
+ * appended. A note that would pass the message limit is shortened (ending in
+ * "..."); null only when not even a short note fits (the buttons are then
+ * only removed).
+ */
+export function closedQuestionText(sent: string, note: string): string | null {
+  const MIN_NOTE = 20;
+  for (const hint of [ANSWER_HERE_BUTTONS, ANSWER_HERE_REPLY]) {
+    const i = sent.lastIndexOf(hint);
+    if (i < 0) continue;
+    const before = sent.slice(0, i);
+    const after = sent.slice(i + hint.length);
+    const room = TELEGRAM_TEXT_LIMIT - before.length - after.length;
+    return room >= MIN_NOTE ? `${before}${fitNote(note, room)}${after}` : null;
+  }
+  const room = TELEGRAM_TEXT_LIMIT - sent.length - 2;
+  return room >= MIN_NOTE ? `${sent}\n\n${fitNote(note, room)}` : null;
+}
+
+function fitNote(note: string, room: number): string {
+  return note.length <= room ? note : `${note.slice(0, room - 3).trimEnd()}...`;
+}
+
+/** How many open questions' texts are remembered (`TELEGRAM_QUESTIONS_FILE`); the oldest go first. */
+export const MAX_REMEMBERED_QUESTIONS = 200;
 
 /** `callback_data` of a question's option button: its index among the buttons. */
 const ANSWER_DATA = /^answer:(\d{1,3})$/;
@@ -294,6 +353,13 @@ export class TelegramChannel implements AssistantChannel {
   private readonly retryDelay: (attempt: number) => number;
   private readonly offsetPath: string;
   private readonly pairingPath: string;
+  private readonly settingsPath: string;
+  private readonly questionsPath: string;
+  /** The last part's text of each question sent (by its ref), until it closes. */
+  private questions = new Map<string, string>();
+  private settings: TelegramSettings = { ...DEFAULT_TELEGRAM_SETTINGS };
+  /** The last album answered `PAUSED_REPLY` (an album is answered once, not per photo). */
+  private pausedGroup: string | null = null;
   private readonly newCode: () => string;
   private readonly onChange: () => void;
   private readonly log: Pick<Console, 'log' | 'warn' | 'error'>;
@@ -329,6 +395,8 @@ export class TelegramChannel implements AssistantChannel {
     this.retryDelay = opts.retryDelayMs ?? ((n) => Math.min(60_000, 1000 * 2 ** (n - 1)));
     this.offsetPath = path.join(opts.stateDir, TELEGRAM_OFFSET_FILE);
     this.pairingPath = path.join(opts.stateDir, TELEGRAM_PAIRING_FILE);
+    this.settingsPath = path.join(opts.stateDir, TELEGRAM_SETTINGS_FILE);
+    this.questionsPath = path.join(opts.stateDir, TELEGRAM_QUESTIONS_FILE);
     this.newCode = opts.newCode ?? (() => generatePairingCode());
     this.onChange = opts.onChange ?? (() => {});
     this.log = opts.log ?? console;
@@ -344,7 +412,7 @@ export class TelegramChannel implements AssistantChannel {
     };
     this.replies = new TelegramReplies({
       ...this.botApi,
-      chatId: () => (this.started ? this.pairedChatId() : null),
+      chatId: () => (this.started && !this.settings.paused ? this.pairedChatId() : null),
       throttleMs: opts.replyThrottleMs,
       toolCalls: opts.toolCalls,
     });
@@ -358,6 +426,8 @@ export class TelegramChannel implements AssistantChannel {
     this.started = true;
     this.ctx = ctx;
     this.pairing = initialPairingState(this.configuredUserId, this.readPairing(), this.newCode);
+    this.settings = this.readSettings();
+    this.questions = this.readQuestions();
     this.offset = this.readOffset();
     this.abort = new AbortController();
     this.loopDone = this.run(this.abort.signal);
@@ -376,17 +446,49 @@ export class TelegramChannel implements AssistantChannel {
   }
 
   status(): TelegramChannelStatus {
-    if (this.fatalError) return { state: 'error', error: this.fatalError, bot: this.bot };
+    const s = { ...this.settings };
+    if (this.fatalError) return { state: 'error', error: this.fatalError, bot: this.bot, ...s };
     const extra = this.lastError ? { error: this.lastError } : {};
-    if (!this.started) return { state: 'starting', bot: this.bot, ...extra };
+    if (!this.started) return { state: 'starting', bot: this.bot, ...extra, ...s };
     const eff = effectivePairing(this.pairing);
-    if (eff.kind === 'unpaired') return { state: 'unpaired', code: eff.code, bot: this.bot, ...extra };
+    if (eff.kind === 'unpaired') return { state: 'unpaired', code: eff.code, bot: this.bot, ...extra, ...s };
     return {
       state: 'paired',
       user: { id: eff.userId, ...(eff.name ? { name: eff.name } : {}), source: eff.source },
       bot: this.bot,
       ...extra,
+      ...s,
     };
+  }
+
+  /** The web's toggles (`TelegramSettings`). */
+  getSettings(): TelegramSettings {
+    return { ...this.settings };
+  }
+
+  /**
+   * Change the web's toggles (`POST /telegram/settings`): applied at once and
+   * persisted (state dir), so they survive a restart. Throws when the file
+   * cannot be written (nothing changes then).
+   */
+  updateSettings(patch: Partial<TelegramSettings>): TelegramSettings {
+    const next: TelegramSettings = {
+      notifications: typeof patch.notifications === 'boolean' ? patch.notifications : this.settings.notifications,
+      paused: typeof patch.paused === 'boolean' ? patch.paused : this.settings.paused,
+    };
+    if (next.notifications === this.settings.notifications && next.paused === this.settings.paused) return { ...next };
+    writeAtomic0600(this.settingsPath, JSON.stringify(next, null, 2) + '\n');
+    const was = this.settings;
+    this.settings = next;
+    if (was.paused !== next.paused) this.log.log(`[wherever] telegram: ${next.paused ? 'paused' : 'resumed'} from the web`);
+    if (was.notifications !== next.notifications) this.log.log(`[wherever] telegram: notifications ${next.notifications ? 'unmuted' : 'muted'} from the web`);
+    this.onChange();
+    return { ...next };
+  }
+
+  /** Whether `assistant_notify` goes to Telegram now (the dispatcher skips the channel otherwise). */
+  notifies(): boolean {
+    return this.settings.notifications && !this.settings.paused;
   }
 
   /** The paired user's chat (null while unpaired), for `telegram-conversation`. */
@@ -416,6 +518,8 @@ export class TelegramChannel implements AssistantChannel {
 
   /** Output answering a Telegram message (its destination is `telegram`): streamed to the paired chat. */
   deliverReply(reply: ChannelReply): void {
+    // Even while paused: the replies' `chatId()` gate sends nothing then, and
+    // passing every event keeps each stream's state right for after a resume.
     this.replies.handle(reply.sessionFile, reply.event);
   }
 
@@ -446,6 +550,8 @@ export class TelegramChannel implements AssistantChannel {
    * notify, and `files` reports each one.
    */
   async notify(n: ChannelNotification): Promise<ChannelNotifyResult> {
+    if (this.settings.paused) return { ok: false, error: CHANNEL_PAUSED_ERROR };
+    if (!this.settings.notifications) return { ok: false, error: NOTIFICATIONS_MUTED_ERROR };
     const chatId = this.started ? this.pairedChatId() : null;
     if (!chatId) return { ok: false, error: this.started ? 'Telegram is not paired yet' : 'the Telegram channel is not running' };
     let first: number | undefined;
@@ -460,6 +566,9 @@ export class TelegramChannel implements AssistantChannel {
         const sent = await this.call<{ message_id?: number }>('sendMessage', { chat_id: chatId, text: part, ...markup });
         if (first === undefined && typeof sent?.message_id === 'number') first = sent.message_id;
         if (typeof sent?.message_id === 'number') refs.push(telegramMessageRef(chatId, sent.message_id));
+        if (n.question && i === parts.length - 1 && typeof sent?.message_id === 'number') {
+          this.rememberQuestion(telegramMessageRef(chatId, sent.message_id), part);
+        }
       }
     } catch (err) {
       return { ok: false, error: this.redact(errMessage(err)) };
@@ -481,9 +590,12 @@ export class TelegramChannel implements AssistantChannel {
   /**
    * A notification closed elsewhere (a shipmates question answered in the
    * session, the web inbox, the CLI or a terminal, or withdrawn, shipmates D39):
-   * its answer buttons go (they ride on the LAST part) and `note` is sent as a
-   * reply to its first part, so the question no longer looks open. False when
-   * the channel cannot send now (the caller tries again later).
+   * its LAST part (where the buttons ride) is EDITED, which is silent: its "To
+   * answer here" hint becomes `note` and the buttons go. No message is sent: one
+   * per answer given in the web would ping the phone for something the user
+   * just did. Without the part's text (a question sent before it was
+   * remembered, or too long with the note) the buttons are only removed. False
+   * when the edit failed (the caller tries again later).
    */
   async closeNotification(refs: string[], note: string): Promise<boolean> {
     if (!this.started) return false;
@@ -493,23 +605,24 @@ export class TelegramChannel implements AssistantChannel {
       .map((m) => ({ chatId: m[1], messageId: Number(m[2]) }));
     if (parsed.length === 0) return true;
     const last = parsed[parsed.length - 1];
+    const lastRef = telegramMessageRef(last.chatId, last.messageId);
+    const sent = this.questions.get(lastRef);
+    const text = sent !== undefined ? closedQuestionText(sent, note) : null;
     try {
-      await this.call('editMessageReplyMarkup', { chat_id: last.chatId, message_id: last.messageId, reply_markup: { inline_keyboard: [] } });
+      if (text) {
+        await this.call('editMessageText', { chat_id: last.chatId, message_id: last.messageId, text, reply_markup: { inline_keyboard: [] } });
+      } else {
+        await this.call('editMessageReplyMarkup', { chat_id: last.chatId, message_id: last.messageId, reply_markup: { inline_keyboard: [] } });
+      }
     } catch (err) {
-      // A question without options has no buttons ("message is not modified"): expected, the note still goes.
+      // Already in that state ("message is not modified", e.g. no buttons to remove): done.
       const why = this.redact(errMessage(err));
-      if (!/not modified/i.test(why)) this.log.warn(`[wherever] telegram: removing the answer buttons of a closed question failed: ${why}`);
+      if (!/not modified/i.test(why)) {
+        this.log.warn(`[wherever] telegram: marking a closed question failed: ${why}`);
+        return false;
+      }
     }
-    try {
-      await this.call('sendMessage', {
-        chat_id: parsed[0].chatId,
-        text: note,
-        reply_parameters: { message_id: parsed[0].messageId, allow_sending_without_reply: true },
-      });
-    } catch (err) {
-      this.log.warn(`[wherever] telegram: could not mark a closed question: ${this.redact(errMessage(err))}`);
-      return false;
-    }
+    this.forgetQuestion(lastRef);
     return true;
   }
 
@@ -520,7 +633,7 @@ export class TelegramChannel implements AssistantChannel {
 
   /** Messages from Telegram that a reset or an aborted settle dropped: listed back to the user. */
   async reportDropped(report: ChannelDroppedReport): Promise<void> {
-    const chatId = this.started ? this.pairedChatId() : null;
+    const chatId = this.started && !this.settings.paused ? this.pairedChatId() : null;
     if (!chatId || report.messages.length === 0) return;
     for (const part of splitTelegramText(formatDroppedReport(report))) {
       await this.reply(chatId, part);
@@ -675,6 +788,15 @@ export class TelegramChannel implements AssistantChannel {
         return;
       case 'forward': {
         const groupId = typeof m.media_group_id === 'string' && m.media_group_id ? m.media_group_id : null;
+        if (this.settings.paused) {
+          // Not kept: answered once (an album once), never forwarded or downloaded.
+          // An album already answered, or being gathered (its `converse` answers it once).
+          if (groupId && (groupId === this.pausedGroup || this.groups.has(groupId))) return;
+          this.pausedGroup = groupId;
+          this.log.log(`[wherever] telegram: paused; answered a message from the paired user without forwarding it`);
+          await this.serial(() => this.reply(m.chat.id, PAUSED_REPLY));
+          return;
+        }
         if (groupId) {
           // Albums before this one go first, in order.
           for (const key of [...this.groups.keys()]) if (key !== groupId) void this.flushGroup(key);
@@ -711,6 +833,10 @@ export class TelegramChannel implements AssistantChannel {
         this.log.warn(`[wherever] telegram: answerCallbackQuery failed: ${this.redact(errMessage(err))}`);
       }
     };
+    if (this.settings.paused) {
+      await toast(PAUSED_TAP_TEXT);
+      return;
+    }
     const answer = tappedAnswer(q);
     const ctx = this.ctx;
     if (!answer || !ctx?.onNotificationReply) {
@@ -718,6 +844,8 @@ export class TelegramChannel implements AssistantChannel {
       return;
     }
     const r = await ctx.onNotificationReply({ channel: TELEGRAM_CHANNEL, ref: telegramMessageRef(msg.chat.id, msg.message_id), text: answer });
+    // Closed either way now (answered here, or already elsewhere): nothing left to edit later.
+    if (r.handled) this.forgetQuestion(telegramMessageRef(msg.chat.id, msg.message_id));
     await toast(!r.handled ? 'This question is no longer open.' : r.answered === false ? r.reply : `Answered: ${answer}`);
     try {
       await this.call('editMessageReplyMarkup', { chat_id: msg.chat.id, message_id: msg.message_id, reply_markup: { inline_keyboard: [] } });
@@ -761,6 +889,11 @@ export class TelegramChannel implements AssistantChannel {
     if (!ctx || !first) return;
     const chatId = first.chat.id;
     const messageId = first.message_id;
+    // Paused after it was accepted (an album being gathered, a queued message): not kept either.
+    if (this.settings.paused) {
+      await this.reply(chatId, PAUSED_REPLY);
+      return;
+    }
     const textOf = (m: TelegramMessage) => (typeof m.text === 'string' ? m.text : typeof m.caption === 'string' ? m.caption : '');
     // One message's text goes to the assistant untouched; an album's captions are joined.
     const text =
@@ -781,6 +914,8 @@ export class TelegramChannel implements AssistantChannel {
     if (messages.length === 1 && wanted.length === 0 && !unsupported && trimmed && typeof repliedTo === 'number' && ctx.onNotificationReply) {
       const r = await ctx.onNotificationReply({ channel: TELEGRAM_CHANNEL, ref: telegramMessageRef(chatId, repliedTo), text: trimmed });
       if (r.handled) {
+        // Closed now (answered here, or already elsewhere): nothing left to edit later.
+        this.forgetQuestion(telegramMessageRef(chatId, repliedTo));
         await this.reply(chatId, r.reply);
         return;
       }
@@ -933,6 +1068,39 @@ export class TelegramChannel implements AssistantChannel {
       ...(typeof d.name === 'string' ? { name: d.name } : {}),
       ...(typeof d.pairedAt === 'string' ? { pairedAt: d.pairedAt } : {}),
     };
+  }
+
+  private readSettings(): TelegramSettings {
+    const d = readJson(this.settingsPath, this.log);
+    return {
+      notifications: typeof d?.notifications === 'boolean' ? d.notifications : DEFAULT_TELEGRAM_SETTINGS.notifications,
+      paused: typeof d?.paused === 'boolean' ? d.paused : DEFAULT_TELEGRAM_SETTINGS.paused,
+    };
+  }
+
+  private rememberQuestion(ref: string, text: string): void {
+    this.questions.set(ref, text);
+    while (this.questions.size > MAX_REMEMBERED_QUESTIONS) this.questions.delete(this.questions.keys().next().value!);
+    this.writeQuestions();
+  }
+
+  private forgetQuestion(ref: string): void {
+    if (this.questions.delete(ref)) this.writeQuestions();
+  }
+
+  private readQuestions(): Map<string, string> {
+    const d = readJson(this.questionsPath, this.log);
+    const out = new Map<string, string>();
+    for (const [k, v] of Object.entries(d ?? {})) if (typeof v === 'string') out.set(k, v);
+    return out;
+  }
+
+  private writeQuestions(): void {
+    try {
+      writeAtomic0600(this.questionsPath, JSON.stringify(Object.fromEntries(this.questions)) + '\n');
+    } catch (err) {
+      this.log.error(`[wherever] telegram: could not persist ${this.questionsPath}: ${errMessage(err)}`);
+    }
   }
 
   private writePairing(user: PairedUser): void {

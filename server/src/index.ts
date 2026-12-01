@@ -2676,6 +2676,37 @@ async function main(): Promise<void> {
       return;
     }
 
+    // --- Telegram toggles (telegram-channel.ts `TelegramSettings`) -----------
+    // Same gate as re-pair. Body `{notifications?: boolean, paused?: boolean}`:
+    // mute `assistant_notify` on Telegram, or pause the whole channel (the
+    // pairing is kept). Persisted in the state dir, never the config (ADR 0006).
+    if (telegramChannel && pathname === '/telegram/settings' && req.method === 'POST') {
+      let parsed: any;
+      try {
+        parsed = JSON.parse((await readBody(req)) || '{}');
+      } catch {
+        sendJSON(res, 400, { error: 'Invalid request' });
+        return;
+      }
+      const patch: { notifications?: boolean; paused?: boolean } = {};
+      for (const key of ['notifications', 'paused'] as const) {
+        if (parsed?.[key] === undefined) continue;
+        if (typeof parsed[key] !== 'boolean') {
+          sendJSON(res, 400, { error: `${key} must be a boolean` });
+          return;
+        }
+        patch[key] = parsed[key];
+      }
+      try {
+        telegramChannel.updateSettings(patch);
+      } catch (err) {
+        sendJSON(res, 500, { error: `could not save the Telegram settings: ${(err as Error).message}`, telegram: telegramStatus() });
+        return;
+      }
+      sendJSON(res, 200, { ok: true, telegram: telegramStatus() });
+      return;
+    }
+
     if (pathname === '/config' && req.method === 'GET') {
       const config = getWhereverConfig();
       let searchFolder: string | undefined = config.searchFolder;

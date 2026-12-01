@@ -166,6 +166,17 @@ describe('Telegram channel (real server)', () => {
     expect(body.telegram.code).not.toBe(code);
     expect(fs.existsSync(path.join(stateDir, TELEGRAM_PAIRING_FILE))).toBe(false);
 
+    // The toggles: a bad value is refused; a change is applied and shown in the status.
+    const toggles = (b: unknown) =>
+      fetch(`http://127.0.0.1:${h.port}/telegram/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+    expect((await toggles({ paused: 'yes' })).status).toBe(400);
+    expect((await fetch(`http://127.0.0.1:${h.port}/telegram/settings`, { method: 'POST', body: 'not json' })).status).toBe(400);
+    const muted = await toggles({ notifications: false });
+    expect(muted.status).toBe(200);
+    expect((await muted.json()).telegram).toMatchObject({ notifications: false, paused: false });
+    expect((await assistantStatus(h.port)).telegram).toMatchObject({ notifications: false, paused: false });
+    expect((await (await toggles({ notifications: true })).json()).telegram).toMatchObject({ notifications: true });
+
     // Offset: everything so far is confirmed; a message sent while down is seen once after the restart.
     await until(() => api.pendingIds().length === 0);
     await until(() => fs.existsSync(path.join(stateDir, TELEGRAM_OFFSET_FILE)));
@@ -206,6 +217,8 @@ describe('Telegram channel (real server)', () => {
     const unknown = await fetch(`http://127.0.0.1:${h.port}/no-such-route-xyz`, { method: 'POST' });
     const repairRoute = await fetch(`http://127.0.0.1:${h.port}/telegram/repair`, { method: 'POST' });
     expect(repairRoute.status).toBe(unknown.status);
+    const settingsRoute = await fetch(`http://127.0.0.1:${h.port}/telegram/settings`, { method: 'POST' });
+    expect(settingsRoute.status).toBe(unknown.status);
     expect(await repairRoute.text()).toBe((await unknown.text()).replace('/no-such-route-xyz', '/telegram/repair'));
   }, 90_000);
 

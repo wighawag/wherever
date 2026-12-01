@@ -238,7 +238,14 @@ export class FakeBotApi {
       return ok(true);
     }
     if (method === 'sendPhoto' || method === 'sendDocument') this.drafts.set(String(params.chat_id), null);
-    if (method === 'editMessageText') return ok({ message_id: params.message_id, chat: { id: params.chat_id }, text: params.text });
+    if (method === 'editMessageText') {
+      if (params.reply_markup) {
+        const kb = params.reply_markup;
+        if (kb?.inline_keyboard?.length) this.keyboards.set(Number(params.message_id), kb);
+        else this.keyboards.delete(Number(params.message_id));
+      }
+      return ok({ message_id: params.message_id, chat: { id: params.chat_id }, text: params.text });
+    }
     if (method === 'sendMessageDraft' || method === 'setMessageReaction') return ok(true);
     if (method === 'answerCallbackQuery') return ok(true);
     if (method === 'editMessageReplyMarkup') {

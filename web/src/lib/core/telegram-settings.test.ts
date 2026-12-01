@@ -1,8 +1,11 @@
 import {describe, it, expect} from 'vitest';
 import {
 	canRepair,
+	canToggle,
 	pairingInstruction,
 	requestTelegramRepair,
+	requestTelegramSettings,
+	telegramToggles,
 	telegramSectionVisible,
 	type TelegramStatus,
 } from './telegram-settings';
@@ -102,5 +105,94 @@ describe('requestTelegramRepair', () => {
 					}),
 			}),
 		).rejects.toThrow('set in the config');
+	});
+});
+
+describe('telegramToggles / canToggle', () => {
+	it('reads the toggles, defaulting to on and not paused (an older server sends none)', () => {
+		expect(telegramToggles(paired('pairing'))).toEqual({
+			notifications: true,
+			paused: false,
+		});
+		expect(
+			telegramToggles({
+				...paired('pairing'),
+				notifications: false,
+				paused: true,
+			} as TelegramStatus),
+		).toEqual({notifications: false, paused: true});
+	});
+
+	it('offers the toggles only while the channel runs and the server knows them', () => {
+		const withToggles = {notifications: true, paused: false};
+		expect(canToggle({...paired('config'), ...withToggles})).toBe(true);
+		expect(canToggle({...unpaired, ...withToggles})).toBe(true);
+		expect(canToggle(paired('pairing'))).toBe(false);
+		expect(
+			canToggle({enabled: true, state: 'disabled', error: 'no token'}),
+		).toBe(false);
+		expect(
+			canToggle({
+				enabled: true,
+				state: 'error',
+				error: 'bad token',
+				bot: null,
+				...withToggles,
+			}),
+		).toBe(false);
+	});
+});
+
+describe('requestTelegramSettings', () => {
+	it('POSTs the patch as JSON to the token-gated route and returns the new status', async () => {
+		const calls: Array<{url: string; method?: string; body?: unknown}> = [];
+		const status = await requestTelegramSettings(
+			{
+				baseUrl: 'https://me.example',
+				token: 'tok',
+				fetch: async (url, init) => {
+					calls.push({url, method: init?.method, body: init?.body});
+					return new Response(
+						JSON.stringify({
+							ok: true,
+							telegram: {
+								...paired('pairing'),
+								notifications: true,
+								paused: true,
+							},
+						}),
+						{status: 200},
+					);
+				},
+			},
+			{paused: true},
+		);
+		expect(calls).toEqual([
+			{
+				url: 'https://me.example/telegram/settings?token=tok',
+				method: 'POST',
+				body: '{"paused":true}',
+			},
+		]);
+		expect(telegramToggles(status)).toEqual({
+			notifications: true,
+			paused: true,
+		});
+	});
+
+	it('throws the server error', async () => {
+		await expect(
+			requestTelegramSettings(
+				{
+					baseUrl: '',
+					token: '',
+					fetch: async () =>
+						new Response(JSON.stringify({error: 'paused must be a boolean'}), {
+							status: 400,
+						}),
+				},
+				{paused: true},
+			),
+		).rejects.toThrow('paused must be a boolean');
 	});
 });

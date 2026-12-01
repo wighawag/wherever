@@ -168,6 +168,11 @@ export interface AssistantChannel {
   stop(): void | Promise<void>;
   /** Deliver a notification NOW (never waits for a turn). */
   notify?(notification: ChannelNotification): Promise<ChannelNotifyResult>;
+  /**
+   * False while the user MUTED this channel's notifications (Telegram's web
+   * toggles): `notify` then skips it, as if it could not notify. Unset = true.
+   */
+  notifies?(): boolean;
   /** Output answering a message this channel fed in. */
   deliverReply?(reply: ChannelReply): void | Promise<void>;
   /** Report messages from this channel that were dropped. */
@@ -217,6 +222,11 @@ export const CHANNEL_SHELL_REFUSAL = 'shell commands ("!") cannot be run from a 
 /** The error `assistant_notify` answers when no channel can notify. */
 export const NO_CHANNEL_ERROR =
   'no notification channel is enabled on this server (turn on push notifications in the wherever settings on a device, or configure a channel such as Telegram)';
+
+/** The error `assistant_notify` answers when every channel that could notify is muted (`muted` = their names). */
+export function mutedChannelsError(muted: string[]): string {
+  return `notifications are muted on every channel that could deliver them (${muted.join(', ')}); the user can unmute them in the wherever settings, or turn on push notifications on a device`;
+}
 
 /**
  * The text a channel message reaches the assistant as: its text, then one
@@ -478,19 +488,27 @@ export class ChannelDispatcher {
     return !missing && results.every(Boolean);
   }
 
-  /** The started channels that can notify. */
+  /** The started channels that can notify (and are not muted). */
   notifyChannels(): string[] {
-    return this.channels.filter((c) => this.started.has(c) && c.notify).map((c) => c.name);
+    return this.channels.filter((c) => this.canNotify(c)).map((c) => c.name);
+  }
+
+  private canNotify(c: AssistantChannel): boolean {
+    return this.started.has(c) && !!c.notify && c.notifies?.() !== false;
   }
 
   /**
    * Deliver to EVERY started channel that can notify, in parallel and at once.
-   * Ok when at least one delivered; with none able to notify, the clear
-   * `NO_CHANNEL_ERROR`.
+   * Ok when at least one delivered. With none able to notify, the clear
+   * `NO_CHANNEL_ERROR`, or `mutedChannelsError` when some are only muted; when
+   * none delivered, the error names each failure and, if any, the muted ones.
    */
   async notify(n: ChannelNotification): Promise<NotifyOutcome> {
-    const targets = this.channels.filter((c) => this.started.has(c) && c.notify);
-    if (targets.length === 0) return { ok: false, error: NO_CHANNEL_ERROR, deliveries: [] };
+    const targets = this.channels.filter((c) => this.canNotify(c));
+    const muted = this.channels.filter((c) => this.started.has(c) && c.notify && c.notifies?.() === false).map((c) => c.name);
+    if (targets.length === 0) {
+      return { ok: false, error: muted.length ? mutedChannelsError(muted) : NO_CHANNEL_ERROR, deliveries: [] };
+    }
     const deliveries = await Promise.all(
       targets.map(async (c): Promise<NotifyDelivery> => {
         try {
@@ -502,7 +520,8 @@ export class ChannelDispatcher {
     );
     if (deliveries.some((d) => d.result.ok)) return { ok: true, deliveries };
     const why = deliveries.map((d) => `${d.channel}: ${d.result.ok ? 'ok' : d.result.error}`).join('; ');
-    return { ok: false, error: `the notification reached no device (${why})`, deliveries };
+    const mutedNote = muted.length ? `; muted in the wherever settings: ${muted.join(', ')}` : '';
+    return { ok: false, error: `the notification reached no device (${why}${mutedNote})`, deliveries };
   }
 
   /**

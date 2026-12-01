@@ -164,7 +164,7 @@ describe('a blocking shipmates question on Telegram', () => {
     }, 20_000, 'the tool result');
   }, 120_000);
 
-  it('pushes a non-blocking item too; a reply in the session answers both, the Telegram messages say so, and a late Telegram reply changes nothing', async () => {
+  it('pushes a non-blocking item too; a reply in the session answers both, the Telegram buttons go silently, and a late Telegram reply changes nothing', async () => {
     const web = await h.connect();
     await web.waitForType('shipmates_update');
     const dir = path.join(root, 'notes');
@@ -199,11 +199,16 @@ describe('a blocking shipmates question on Telegram', () => {
     expect(shipmates.item(item.id)).toMatchObject({ answer: 'merge it', answerChannel: 'session' });
     expect(shipmates.item(later.id)).toMatchObject({ state: 'answered', answer: 'merge it', answerChannel: 'session' });
 
-    // Both Telegram messages stop looking open: buttons gone, a note replying to each.
-    await until(() => api.of('sendMessage').filter((c) => c.params.text === '✅ Answered in the session: merge it').length === 2, 20_000, 'the close notes');
+    // Both Telegram messages stop looking open by a SILENT edit (no new message, which would ping the phone):
+    // the "To answer here" hint becomes the outcome, and the buttons go.
+    await until(() => api.of('editMessageText').length >= 2, 20_000, 'the close edits');
     expect(api.withKeyboard()).not.toContain(mergeMessage);
-    const notes = api.of('sendMessage').filter((c) => c.params.text === '✅ Answered in the session: merge it');
-    expect(notes.map((c) => c.params.reply_parameters?.message_id)).toContain(mergeMessage);
+    expect(api.of('sendMessage').filter((c) => String(c.params.text).startsWith('✅ Answered in'))).toEqual([]);
+    const edits = api.of('editMessageText').map((c) => String(c.params.text));
+    expect(edits.every((t) => t.includes('✅ Answered in the session: merge it') && !t.includes('To answer here'))).toBe(true);
+    expect(edits.some((t) => t.includes('Merge the PR now?'))).toBe(true);
+    expect(edits.some((t) => t.includes('Which changelog wording?'))).toBe(true);
+    expect(api.of('editMessageText').map((c) => c.params.message_id)).toContain(mergeMessage);
 
     // The words reached the model as the tool's result, not as a user message.
     let requests = '';
