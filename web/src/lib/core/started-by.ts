@@ -2,10 +2,13 @@
  * Who started a session (server/src/session-started-by.ts): `/sessions` marks
  * `startedBy: 'agent'` on a session another session spawned (shipmates) or an
  * isolated scheduled job created, until the human sends it a message. The main
- * list is the human's own sessions; the 🤖 Agent sessions tab lists the rest.
+ * list (the 👤 Mine tab) is the human's own sessions; the 🤖 Agents tab lists
+ * the rest.
  * Unknown means the human's. Pure, so it is unit-tested; `SessionBrowser`
  * renders the result.
  */
+import {sessionLiveState} from './live-sessions';
+import type {ShipmatesPresence} from './shipmates';
 
 export type SessionAudience = 'human' | 'agent';
 
@@ -51,14 +54,31 @@ export function foldersForAudience<
 }
 
 /**
- * How many listed agent-started sessions are open (the 🤖 tab shows while any
- * is). Closed ones are hidden by default, so they do not keep the tab up.
+ * The badge on the 👤 Mine and 🤖 Agents tabs: how many of one audience's
+ * listed sessions are active, i.e. running or waiting on another session
+ * (`sessionLiveState`, the source every dot uses). A session waiting for the
+ * human is not counted: 🙋 Needs you shows those, so nothing counts twice.
+ * Closed sessions are hidden by default and are not counted either.
  */
-export function agentSessionCount(
-	folders: Iterable<{sessions: {startedBy?: string; closed?: boolean}[]}>,
+export function activeSessionCount(
+	folders: Iterable<{
+		sessions: {
+			path: string;
+			startedBy?: string;
+			closed?: boolean;
+			isWorking?: boolean;
+		}[];
+	}>,
+	audience: SessionAudience,
+	presence: ReadonlyMap<string, Pick<ShipmatesPresence, 'state'>>,
 ): number {
+	const agent = audience === 'agent';
 	let n = 0;
 	for (const f of folders)
-		for (const s of f.sessions) if (isAgentSession(s) && !s.closed) n++;
+		for (const s of f.sessions) {
+			if (s.closed || isAgentSession(s) !== agent) continue;
+			const state = sessionLiveState(s, presence.get(s.path));
+			if (state === 'running' || state === 'waiting-for-session') n++;
+		}
 	return n;
 }

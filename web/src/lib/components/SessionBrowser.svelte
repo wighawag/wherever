@@ -79,7 +79,7 @@
 	// `onSearchAll` hands the typed filter text over to conversation search (which
 	// searches message CONTENT server-side, not just the names/previews in this
 	// list); the filter box itself is unchanged.
-	// `agents`: the 🤖 Agent sessions tab (core/started-by.ts): the main list's
+	// `agents`: the 🤖 Agents tab (core/started-by.ts): the main list's
 	// agent-started sessions, without the new-session controls. Otherwise the
 	// main list shows only the human's own sessions.
 	let {

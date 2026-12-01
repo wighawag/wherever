@@ -1,6 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import {
-	agentSessionCount,
+	activeSessionCount,
 	foldersForAudience,
 	isAgentSession,
 } from './started-by';
@@ -78,13 +78,34 @@ describe('foldersForAudience', () => {
 	});
 });
 
-describe('isAgentSession / agentSessionCount', () => {
+describe('isAgentSession', () => {
 	it('unknown is human', () => {
 		expect(isAgentSession({})).toBe(false);
 		expect(isAgentSession(agent)).toBe(true);
-		expect(agentSessionCount(folders)).toBe(2);
-		expect(
-			agentSessionCount([{sessions: [{...agent, closed: true}, agent]}]),
-		).toBe(1);
+	});
+});
+
+describe('activeSessionCount', () => {
+	const sessions = [
+		{path: 'h-run', isWorking: true},
+		{path: 'h-idle'},
+		{path: 'h-wait-session'},
+		{path: 'h-wait-human'},
+		{path: 'h-closed', isWorking: true, closed: true},
+		{path: 'a-run', startedBy: 'agent', isWorking: true},
+		{path: 'a-presence-run', startedBy: 'agent'},
+		{path: 'a-idle', startedBy: 'agent'},
+	];
+	const presence = new Map([
+		['h-wait-session', {state: 'waiting-for-session' as const}],
+		['h-wait-human', {state: 'waiting-for-human' as const}],
+		['a-presence-run', {state: 'running' as const}],
+	]);
+	it('counts running or waiting-on-a-session, per audience', () => {
+		expect(activeSessionCount([{sessions}], 'human', presence)).toBe(2);
+		expect(activeSessionCount([{sessions}], 'agent', presence)).toBe(2);
+	});
+	it('is zero with nothing listed', () => {
+		expect(activeSessionCount([], 'agent', new Map())).toBe(0);
 	});
 });

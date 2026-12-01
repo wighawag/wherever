@@ -33,7 +33,7 @@
 		yourTurnRows,
 		yourTurnText,
 	} from '$lib/core/your-turn';
-	import {agentSessionCount} from '$lib/core/started-by';
+	import {activeSessionCount} from '$lib/core/started-by';
 	import {
 		folderName,
 		openSessionTitle,
@@ -621,8 +621,6 @@
 	$effect(() => {
 		// The server lost shipmates (or a reconnect to one without it): leave the panel.
 		if (sessionView === 'inbox' && !needsYouAvailable) sessionView = 'main';
-		// The last agent session was adopted, closed or deleted: back to the list.
-		if (sessionView === 'agents' && agentCount === 0) sessionView = 'main';
 	});
 	// The rail's amber dot: an open inbox item, or a listed session (main or
 	// read-only list) waiting for the human (core/state-dot.ts).
@@ -644,8 +642,18 @@
 			...$readOnlySessionFolders.folders,
 		]).length,
 	);
-	// The 🤖 tab (core/started-by.ts) shows while an agent-started session is listed.
-	let agentCount = $derived(agentSessionCount($sessionFolders.folders));
+	// The 👤 Mine and 🤖 Agents tabs' badges (core/started-by.ts): how many of
+	// that audience's sessions are running or waiting on another session.
+	// Waiting for you is Needs you's count, so it is not repeated here.
+	let activePresence = $derived(presenceByFile($shipmatesStore.presence));
+	let mineActiveCount = $derived(
+		activeSessionCount($sessionFolders.folders, 'human', activePresence),
+	);
+	let agentActiveCount = $derived(
+		activeSessionCount($sessionFolders.folders, 'agent', activePresence),
+	);
+	const activeText = (n: number) =>
+		n > 0 ? `${n} active (running or waiting on a session)` : 'none active';
 	let needsYouAvailable = $derived(
 		$shipmatesStore.available || yourTurnCount > 0,
 	);
@@ -857,6 +865,17 @@
      main area), so it sits with the header's buttons and above the rail's
      tabs, never among the view tabs. A small dot shows the assistant's live
      state (running, waiting on a session, waiting for you). -->
+<!-- The 👤 Mine / 🤖 Agents tabs' active count: neutral blue, so amber and
+     yellow still only ever mean "you are needed" (the 🙋 badge). -->
+{#snippet activeBadge(count: number)}
+	{#if count > 0}
+		<span
+			class="rounded-full bg-brand-blue px-1.5 text-[10px] leading-4 font-semibold text-white"
+			>{count}</span
+		>
+	{/if}
+{/snippet}
+
 {#snippet assistantButton(gradientId: string, onopen: () => void)}
 	<button
 		type="button"
@@ -959,18 +978,30 @@
 						</SidebarTab>
 					</div>
 				{/if}
-				{#if agentCount > 0}
-					<div class="flex h-9 w-10">
-						<SidebarTab
-							label="Agent sessions"
-							title="Agent sessions: {agentCount} started by other sessions or scheduled jobs"
-							active={currentTab === 'agents'}
-							onclick={() => onRailTab('agents')}
-						>
-							{#snippet icon()}<span aria-hidden="true">🤖</span>{/snippet}
-						</SidebarTab>
-					</div>
-				{/if}
+				<div class="flex h-9 w-10">
+					<SidebarTab
+						label="Mine"
+						title="Mine: your own sessions, {activeText(mineActiveCount)}"
+						active={currentTab === 'main'}
+						onclick={() => onRailTab('main')}
+					>
+						{#snippet icon()}<span aria-hidden="true">👤</span>{/snippet}
+						{#snippet badge()}{@render activeBadge(mineActiveCount)}{/snippet}
+					</SidebarTab>
+				</div>
+				<div class="flex h-9 w-10">
+					<SidebarTab
+						label="Agents"
+						title="Agents: sessions started by other sessions or scheduled jobs, {activeText(
+							agentActiveCount,
+						)}"
+						active={currentTab === 'agents'}
+						onclick={() => onRailTab('agents')}
+					>
+						{#snippet icon()}<span aria-hidden="true">🤖</span>{/snippet}
+						{#snippet badge()}{@render activeBadge(agentActiveCount)}{/snippet}
+					</SidebarTab>
+				</div>
 				<div class="flex h-9 w-10">
 					<SidebarTab
 						label="Search conversations"
@@ -1217,9 +1248,10 @@
 					{/if}
 				</div>
 
-				<!-- Sidebar navigation: icon-only tabs. Inbox, search and read-only are
-			     views (the active one is marked, tapping it goes back). The
-			     Assistant is an action, so it is a header button, not a tab. -->
+				<!-- Sidebar navigation: icon-only tabs. Each opens a view; one is always
+			     active (👤 Mine by default), and tapping the active one goes back
+			     to Mine. The Assistant is an action, so it is a header button, not a
+			     tab. -->
 				<nav
 					class="flex items-center gap-1 border-b border-brand-border/50 px-2 py-1"
 					aria-label="Sidebar navigation"
@@ -1249,16 +1281,26 @@
 							{/snippet}
 						</SidebarTab>
 					{/if}
-					{#if agentCount > 0}
-						<SidebarTab
-							label="Agent sessions"
-							title="Agent sessions: {agentCount} started by other sessions or scheduled jobs"
-							active={currentTab === 'agents'}
-							onclick={() => onTab('agents')}
-						>
-							{#snippet icon()}<span aria-hidden="true">🤖</span>{/snippet}
-						</SidebarTab>
-					{/if}
+					<SidebarTab
+						label="Mine"
+						title="Mine: your own sessions, {activeText(mineActiveCount)}"
+						active={currentTab === 'main'}
+						onclick={() => onTab('main')}
+					>
+						{#snippet icon()}<span aria-hidden="true">👤</span>{/snippet}
+						{#snippet badge()}{@render activeBadge(mineActiveCount)}{/snippet}
+					</SidebarTab>
+					<SidebarTab
+						label="Agents"
+						title="Agents: sessions started by other sessions or scheduled jobs, {activeText(
+							agentActiveCount,
+						)}"
+						active={currentTab === 'agents'}
+						onclick={() => onTab('agents')}
+					>
+						{#snippet icon()}<span aria-hidden="true">🤖</span>{/snippet}
+						{#snippet badge()}{@render activeBadge(agentActiveCount)}{/snippet}
+					</SidebarTab>
 					<SidebarTab
 						label="Search conversations"
 						title="Search conversations: everything ever said in any session"

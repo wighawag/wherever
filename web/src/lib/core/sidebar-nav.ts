@@ -17,8 +17,11 @@ import type {ShipmatesPresence} from './shipmates';
 /** Which list the sidebar shows (`sessionView` in `+page.svelte`). */
 export type SidebarView = 'main' | 'agents' | 'readonly' | 'search' | 'inbox';
 
-/** The tabs that open a view. */
-export type SidebarTab = 'inbox' | 'agents' | 'search' | 'readonly';
+/**
+ * The tabs that open a view. `main` is the 👤 Mine tab: the human's own
+ * sessions, the default view, so one tab is always active.
+ */
+export type SidebarTab = 'inbox' | 'main' | 'agents' | 'search' | 'readonly';
 
 export interface SidebarNav {
 	view: SidebarView;
@@ -26,9 +29,9 @@ export interface SidebarNav {
 	searchReadOnly: boolean;
 }
 
-/** The tab to show as active, or null on the main list. */
-export function activeTab(nav: SidebarNav): SidebarTab | null {
-	return nav.view === 'main' ? null : nav.view;
+/** The tab to show as active: always one, 👤 Mine (`main`) by default. */
+export function activeTab(nav: SidebarNav): SidebarTab {
+	return nav.view;
 }
 
 export interface TabTapResult extends SidebarNav {
@@ -37,9 +40,10 @@ export interface TabTapResult extends SidebarNav {
 }
 
 /**
- * Where a tap on `tab` leads. The active tab goes back; any other tab opens its
- * view. The search tab always searches the main sessions: the read-only search
- * is the "Search these conversations" link on the read-only page.
+ * Where a tap on `tab` leads. The active tab goes back (to 👤 Mine, where
+ * tapping it again stays); any other tab opens its view. The search tab
+ * always searches the main sessions: the read-only search is the "Search
+ * these conversations" link on the read-only page.
  */
 export function tapTab(nav: SidebarNav, tab: SidebarTab): TabTapResult {
 	if (activeTab(nav) === tab) {

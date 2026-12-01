@@ -13,8 +13,8 @@ const nav = (view: SidebarNav['view'], searchReadOnly = false): SidebarNav => ({
 });
 
 describe('activeTab', () => {
-	it('is none on the main list', () => {
-		expect(activeTab(nav('main'))).toBe(null);
+	it('is the Mine tab on the main list', () => {
+		expect(activeTab(nav('main'))).toBe('main');
 	});
 	it('names the view for inbox, search and read-only', () => {
 		expect(activeTab(nav('inbox'))).toBe('inbox');
@@ -54,6 +54,17 @@ describe('tapTab', () => {
 				fetchReadOnly: false,
 			});
 		}
+	});
+	it('stays on the main list when the active Mine tab is tapped', () => {
+		expect(tapTab(nav('main'), 'main')).toEqual({
+			view: 'main',
+			searchReadOnly: false,
+			fetchReadOnly: false,
+		});
+	});
+	it('opens the main list from another tab with the Mine tab', () => {
+		expect(tapTab(nav('agents'), 'main').view).toBe('main');
+		expect(tapTab(nav('search', true), 'main').view).toBe('main');
 	});
 	it('returns to the read-only page from a read-only search', () => {
 		expect(tapTab(nav('search', true), 'search')).toEqual({
