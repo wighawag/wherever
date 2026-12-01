@@ -14,6 +14,16 @@
  *   - `h_x was withdrawn`
  *   - `aborted; h_x stays in the inbox ...` / `the human dismissed the dialog; h_x stays ...`
  *
+ * Since @shipmates/pi 0.8 (shipmates D43) a blocking wait is a delivery point,
+ * so a result may carry delivered messages (a `[shipmates] N messages for you:`
+ * block, after the line that matters) and has two more shapes:
+ *
+ *   - `not raised: messages reached you first. ...`: no item at all
+ *   - `messages arrived while you waited; h_x is still open ...` (and
+ *     `messages reached you first; h_x is still open ...`): h_x stays open
+ *
+ * A call may also wait again on an item it raised (`itemId`, no question).
+ *
  * Pure: a function of the tool call, its result and the inbox.
  */
 import type {ShipmatesInboxItem} from './shipmates';
@@ -22,14 +32,22 @@ export interface HumanAskArgs {
 	question: string;
 	options: string[];
 	blocking: boolean;
+	/** Waiting again on an item already raised (D43): the question is the item's. */
+	itemId?: string;
 }
 
 /** The question, options and blocking flag from a `human_ask` call's args, or null when there is no question. */
 export function extractHumanAskArgs(
 	args: Record<string, unknown> | null,
 ): HumanAskArgs | null {
-	if (!args || typeof args.question !== 'string' || !args.question.trim())
-		return null;
+	if (!args) return null;
+	const itemId =
+		typeof args.itemId === 'string' && args.itemId.trim()
+			? args.itemId.trim()
+			: undefined;
+	if (itemId && (typeof args.question !== 'string' || !args.question.trim()))
+		return {question: '', options: [], blocking: true, itemId};
+	if (typeof args.question !== 'string' || !args.question.trim()) return null;
 	let options: unknown = args.options;
 	// A k=v style arg string carries the array as JSON text.
 	if (typeof options === 'string') {
@@ -53,13 +71,20 @@ export type HumanAskOutcome =
 	| {kind: 'withdrawn'; itemId: string | null}
 	/** Still open in the inbox: not blocking, timed out, aborted or dismissed. */
 	| {kind: 'pending'; itemId: string | null}
+	/** Messages reached the session first and it raised nothing (D43). */
+	| {kind: 'not-raised'}
 	| {kind: 'unknown'};
 
 const ITEM_ID = /\bh_[A-Za-z0-9_-]+/;
 
 /** What a finished `human_ask` result says happened. */
 export function parseHumanAskResult(output: string): HumanAskOutcome {
-	const text = output ?? '';
+	// Delivered messages follow what the tool says, and may name other items
+	// or say "was withdrawn": read only what comes before them.
+	const full = output ?? '';
+	const cut = full.search(/\n\[shipmates\] \d+ messages? for you:/);
+	const text = (cut >= 0 ? full.slice(0, cut) : full).trimEnd();
+	if (/^not raised:/.test(text)) return {kind: 'not-raised'};
 	const answered =
 		/the human answered (h_[A-Za-z0-9_-]+) \(origin human, ([^)]*)\):\n?([\s\S]*)$/.exec(
 			text,
@@ -109,6 +134,8 @@ export type HumanAskCardState =
 	| {kind: 'waiting'}
 	| {kind: 'answered'; answer: string; where: string}
 	| {kind: 'withdrawn'}
+	/** Not asked: messages reached the agent first (D43). */
+	| {kind: 'not-raised'}
 	/** Closed some other way (answered elsewhere after the tool returned, an older result shape). */
 	| {kind: 'closed'}
 	| {kind: 'error'};
@@ -129,9 +156,13 @@ export function humanAskCardState(input: {
 	if (outcome.kind === 'answered')
 		return {kind: 'answered', answer: outcome.answer, where: outcome.where};
 	if (outcome.kind === 'withdrawn') return {kind: 'withdrawn'};
+	if (outcome.kind === 'not-raised') return {kind: 'not-raised'};
 	// Only a waiting call (or one whose result names its item) may match the
 	// inbox: an old finished call with the same question must not grab a newer one.
-	const itemId = outcome.kind === 'pending' ? outcome.itemId : null;
+	const itemId =
+		(outcome.kind === 'pending' ? outcome.itemId : null) ??
+		input.args.itemId ??
+		null;
 	if (!input.isStreaming && !itemId) return {kind: 'closed'};
 	const item = findHumanAskItem(input.inbox, {
 		itemId,

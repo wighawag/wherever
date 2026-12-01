@@ -203,3 +203,67 @@ describe('humanAskCardState', () => {
 		expect(humanAskCardState({...base, isError: true}).kind).toBe('error');
 	});
 });
+
+// @shipmates/pi 0.8 (shipmates D43): a blocking wait is a delivery point.
+// human_ask may return messages instead of raising its item, or end its wait
+// with them; the delivered block may name other items and say anything.
+const DELIVERED =
+	'[shipmates] 1 message for you:\n--- m_1 · from qa/x · origin: agent · tell\nh_old was withdrawn; ask h_other instead\n---';
+
+describe('human_ask results with delivered messages (D43)', () => {
+	it('not raised: no item, whatever the messages name', () => {
+		const output = `not raised: messages reached you first. Read them, then call human_ask again if the question still stands.\n${DELIVERED}`;
+		expect(parseHumanAskResult(output)).toEqual({kind: 'not-raised'});
+		expect(
+			humanAskCardState({...base, output, inbox: [item('h_other')]}),
+		).toEqual({kind: 'not-raised'});
+	});
+	it('a wait ended by a message leaves its own item open and answerable', () => {
+		const output = `messages arrived while you waited; h_1 is still open in the human's inbox. Read them: if they change the question, withdraw it (human_withdraw) and ask again; if not, wait on it again with human_ask itemId "h_1".\n${DELIVERED}`;
+		expect(parseHumanAskResult(output)).toEqual({
+			kind: 'pending',
+			itemId: 'h_1',
+		});
+		expect(
+			humanAskCardState({
+				...base,
+				output,
+				inbox: [item('h_1'), item('h_other')],
+			}),
+		).toEqual({kind: 'open', item: item('h_1')});
+		const first = `messages reached you first; h_1 is still open. Read them: withdraw it (human_withdraw) if they change the question, or wait on it again with human_ask itemId.\n${DELIVERED}`;
+		expect(parseHumanAskResult(first)).toEqual({
+			kind: 'pending',
+			itemId: 'h_1',
+		});
+	});
+	it('an answer with messages appended is the answer alone', () => {
+		expect(
+			parseHumanAskResult(
+				`the human answered h_1 (origin human, on web):\nyes\nand tag it\n\n${DELIVERED}`,
+			),
+		).toEqual({
+			kind: 'answered',
+			itemId: 'h_1',
+			where: 'on web',
+			answer: 'yes\nand tag it',
+		});
+	});
+	it('a call that waits again on an item (itemId, no question) is a card for that item', () => {
+		const a = extractHumanAskArgs({itemId: 'h_1'});
+		expect(a).toEqual({
+			question: '',
+			options: [],
+			blocking: true,
+			itemId: 'h_1',
+		});
+		expect(
+			humanAskCardState({
+				...base,
+				args: a!,
+				isStreaming: true,
+				inbox: [item('h_1', {question: 'Other?'})],
+			}),
+		).toEqual({kind: 'open', item: item('h_1', {question: 'Other?'})});
+	});
+});

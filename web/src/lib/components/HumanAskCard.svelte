@@ -46,7 +46,17 @@
 			sessionFile: $activeSessionInfo.sessionFile ?? null,
 		}),
 	);
-	const html = $derived(renderMarkdown(args.question));
+	/** A call waiting again on an item (`itemId`, D43) has no question of its own: show the item's. */
+	const shown = $derived<HumanAskArgs>(
+		!args.question && fromTool.kind === 'open'
+			? {
+					...args,
+					question: fromTool.item.question,
+					options: fromTool.item.options ?? [],
+				}
+			: args,
+	);
+	const html = $derived(renderMarkdown(shown.question));
 
 	let draft = $state('');
 	let sending = $state(false);
@@ -97,12 +107,16 @@
 		>
 		{#if card.kind === 'open' || card.kind === 'waiting'}
 			<span
-				>{args.blocking ? 'Waiting for your answer' : 'Question for you'}</span
+				>{shown.blocking ? 'Waiting for your answer' : 'Question for you'}</span
 			>
 		{:else if card.kind === 'answered'}
 			<span>Answered</span>
 		{:else if card.kind === 'withdrawn'}
 			<span>Withdrawn</span>
+		{:else if card.kind === 'not-raised'}
+			<span title="Messages reached the agent first, so it did not ask"
+				>Not asked: messages came first</span
+			>
 		{:else if card.kind === 'error'}
 			<span class="text-rose-300">Could not ask</span>
 		{:else if interrupted}
@@ -128,7 +142,7 @@
 		</div>
 	{:else}
 		<div class="chat-selectable text-sm leading-relaxed whitespace-pre-wrap">
-			{args.question}
+			{shown.question}
 		</div>
 	{/if}
 
@@ -146,9 +160,9 @@
 			<span class="text-xs break-words text-brand-text-muted">{output}</span>
 		{/if}
 	{:else if card.kind === 'open' || card.kind === 'waiting'}
-		{#if args.options.length}
+		{#if shown.options.length}
 			<div class="flex flex-wrap gap-1.5">
-				{#each args.options as option, i (i)}
+				{#each shown.options as option, i (i)}
 					<button
 						type="button"
 						disabled={!canAnswer || sending}
@@ -171,7 +185,7 @@
 					type="text"
 					bind:value={draft}
 					disabled={!canAnswer}
-					placeholder={args.options.length
+					placeholder={shown.options.length
 						? 'or type an answer'
 						: 'your answer'}
 					class="min-w-0 flex-1 rounded border border-brand-border bg-brand-surface-2 px-2 py-1 text-sm text-brand-text placeholder-brand-text-muted focus:border-brand-blue focus:outline-none disabled:opacity-50"
@@ -196,9 +210,9 @@
 		<span class="text-[11px] text-brand-text-muted"
 			>If it is still open, answer it in Needs you.</span
 		>
-	{:else if (card.kind === 'closed' || card.kind === 'withdrawn') && args.options.length}
+	{:else if (card.kind === 'closed' || card.kind === 'withdrawn') && shown.options.length}
 		<div class="flex flex-wrap gap-1.5 opacity-60">
-			{#each args.options as option, i (i)}
+			{#each shown.options as option, i (i)}
 				<span
 					class="rounded-md border border-brand-border px-2.5 py-1 text-sm text-brand-text-muted"
 					>{option}</span
