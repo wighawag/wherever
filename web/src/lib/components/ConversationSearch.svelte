@@ -23,6 +23,7 @@
 	 *    limit) is remembered and shared the same way.
 	 */
 	import {untrack} from 'svelte';
+	import SearchClearButton from './SearchClearButton.svelte';
 	import {
 		searchConversations,
 		type SearchHitResult,
@@ -242,16 +243,23 @@
 <div class="flex h-full flex-col">
 	<div class="border-b border-brand-border/50 p-2">
 		<form onsubmit={submit} class="flex gap-1.5">
-			<input
-				bind:this={inputEl}
-				type="search"
-				placeholder={readOnly
-					? 'Search read-only conversations...'
-					: 'Search all conversations...'}
-				value={query}
-				oninput={(e) => scheduleSearch(e.currentTarget.value)}
-				class="min-w-0 flex-1 rounded border border-brand-border bg-brand-surface-2 px-2 py-1.5 text-xs text-brand-text placeholder-brand-text-muted focus:border-brand-blue focus:outline-none"
-			/>
+			<div class="relative flex min-w-0 flex-1">
+				<input
+					bind:this={inputEl}
+					type="search"
+					placeholder={readOnly
+						? 'Search read-only conversations...'
+						: 'Search all conversations...'}
+					value={query}
+					oninput={(e) => scheduleSearch(e.currentTarget.value)}
+					class="no-native-clear min-w-0 flex-1 rounded border border-brand-border bg-brand-surface-2 py-1.5 pr-6 pl-2 text-xs text-brand-text placeholder-brand-text-muted focus:border-brand-blue focus:outline-none"
+				/>
+				<SearchClearButton
+					visible={query !== ''}
+					onclear={() => scheduleSearch('')}
+					input={inputEl}
+				/>
+			</div>
 			<button
 				type="submit"
 				class="flex shrink-0 items-center justify-center rounded border border-brand-border bg-brand-surface-2 px-2 py-1.5 text-brand-text-muted transition-colors hover:bg-brand-surface-3 hover:text-brand-text"

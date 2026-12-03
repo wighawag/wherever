@@ -26,6 +26,7 @@
 		type FolderWithSessions,
 	} from '$lib/session-store';
 	import {ownedChildren, presenceByFile} from '$lib/core/shipmates';
+	import SearchClearButton from './SearchClearButton.svelte';
 	import {undoShipmatesDelete} from '$lib/wherever';
 	import {closeBannerFor, folderCloseTargets} from '$lib/core/close-flow';
 	// The shared ⋯ menu (bottom sheet on phone, popover on desktop).
@@ -140,6 +141,7 @@
 	// The folder whose ⋯ menu shows the "Delete all" confirm step, or null.
 	let confirmingDeleteFolder = $state<string | null>(null);
 	let searchQuery = $state('');
+	let filterInputEl = $state<HTMLInputElement | null>(null);
 	let filteredFolders = $state<
 		FolderListEntry<FolderWithSessions, SessionInfo>[]
 	>([]);
@@ -746,13 +748,22 @@
 		<!-- The filter row (spec `sidebar-compact-layout` stories 20 to 24): the
 		     filter, ☰ view options and + new session (main list only). -->
 		<div class="flex gap-1.5">
-			<input
-				type="text"
-				placeholder="Filter sessions..."
-				value={searchQuery}
-				oninput={(e) => (searchQuery = e.currentTarget.value)}
-				class="min-w-0 flex-1 rounded border border-brand-border bg-brand-surface-2 px-2 py-1.5 text-xs text-brand-text placeholder-brand-text-muted focus:border-brand-blue focus:outline-none"
-			/>
+			<div class="relative flex min-w-0 flex-1">
+				<input
+					bind:this={filterInputEl}
+					type="text"
+					placeholder="Filter sessions..."
+					value={searchQuery}
+					oninput={(e) => (searchQuery = e.currentTarget.value)}
+					class="min-w-0 flex-1 rounded border border-brand-border bg-brand-surface-2 py-1.5 pr-6 pl-2 text-xs text-brand-text placeholder-brand-text-muted focus:border-brand-blue focus:outline-none"
+				/>
+				<SearchClearButton
+					visible={searchQuery !== ''}
+					onclear={() => (searchQuery = '')}
+					input={filterInputEl}
+					label="Clear filter"
+				/>
+			</div>
 			<Menu
 				label="View options"
 				class="flex shrink-0"
