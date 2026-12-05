@@ -49,7 +49,8 @@ beforeAll(async () => {
   const agentDir = process.env.PI_CODING_AGENT_DIR!;
   fs.writeFileSync(
     path.join(agentDir, 'models.json'),
-    JSON.stringify({ providers: { fake: { baseUrl: fake.url, api: 'anthropic-messages', apiKey: 'test-key', models: [{ id: 'fake-model' }] } } }),
+    // fake-thinker takes a thinking level (the D44 spawn test).
+    JSON.stringify({ providers: { fake: { baseUrl: fake.url, api: 'anthropic-messages', apiKey: 'test-key', models: [{ id: 'fake-model' }, { id: 'fake-thinker', reasoning: true }] } } }),
   );
   fs.writeFileSync(path.join(agentDir, 'settings.json'), JSON.stringify({ defaultProvider: 'fake', defaultModel: 'fake-model' }));
   shipmates = openShipmates();
@@ -75,6 +76,7 @@ function setup(extra: InlineExtension[] = []) {
   const host = new WhereverShipmatesHost({ pool, stateDir: freshDir('host-state'), shipmates: () => shipmates, log: { log() {}, warn() {}, error() {} } });
   const off = registerShipmatesHost(host);
   pool.setServerSessionUnloadingHook((file) => host.noteUnloaded(file));
+  pool.setSessionRunLimitsLookup((file) => host.limitsFor(file)); // as index.ts wires it
   cleanups.push(() => pool.disposeAll(), off);
   return { pool, host };
 }
@@ -175,6 +177,74 @@ describe('shipmates spawn and stop through the session pool', () => {
     // The spawned session carries its title as its name.
     expect((pool.getSession(file) as ServerTrackedSession).agentSession.sessionManager.getSessionName()).toBe('tree/stop');
   }, 60_000);
+
+  it('a child runs as its spawn asked (shipmates D44): model, tool limits and appended prompt, again after an unload', async () => {
+    const { pool, host } = setup();
+    const owner = await newSession(pool);
+    const childDir = freshDir('lane');
+    fake.queue({
+      kind: 'tool-call',
+      toolName: 'session_spawn',
+      input: {
+        folder: childDir,
+        prompt: 'review only',
+        model: 'fake/fake-thinker',
+        thinking: 'low',
+        tools: ['read'],
+        appendSystemPrompt: 'LANE RULES: never push.',
+      },
+    });
+    await pool.sendUserMessage(owner.sessionFile, 'spawn a reviewer');
+    const file = await until(() => host.spawned()[0]);
+    // What the child sent the model: its own system prompt carries the rules.
+    const childRequests = () => fake.requests().filter((r) => JSON.stringify(r.system ?? '').includes('LANE RULES: never push.'));
+    const toolNames = (r: Record<string, any>) => (r.tools ?? []).map((t: { name: string }) => t.name).sort();
+    const first = await until(() => childRequests()[0]);
+    expect(toolNames(first)).toContain('read');
+    expect(toolNames(first)).toContain('session_tell'); // shipmates keeps its reach tools (D44)
+    expect(toolNames(first)).not.toContain('bash');
+    expect(toolNames(first)).not.toContain('session_spawn');
+    const child = pool.getSession(file) as ServerTrackedSession;
+    expect(child.agentSession.model?.id).toBe('fake-thinker');
+    expect(child.agentSession.thinkingLevel).toBe('low');
+
+    // pi keeps neither limit in the transcript: a wake after an unload applies them again.
+    await until(() => !pool.isStreaming(file) && shipmates.presence(file)?.state === 'idle');
+    await pool.destroySession(file, 'idle');
+    shipmates.send({ from: owner.sessionFile, to: file, text: 'second review' });
+    host.wakeEvicted();
+    await until(() => sentToModel().includes('second review'));
+    await until(() => childRequests().length >= 2, 3_000);
+    const again = childRequests().at(-1)!;
+    expect(toolNames(again)).toEqual(toolNames(first));
+    const woken = pool.getSession(file) as ServerTrackedSession;
+    expect(woken.agentSession.model?.id).toBe('fake-thinker');
+    expect(woken.agentSession.thinkingLevel).toBe('low');
+  }, 60_000);
+
+  it("a forked child keeps the model and thinking it was spawned with, not its parent's, after an unload (shipmates D44)", async () => {
+    const { pool } = setup();
+    const parent = await settledSession(pool); // runs on fake-model, thinking off
+    const r = await pool.spawnSession({
+      folder: freshDir('lane'),
+      fork: { sessionFile: parent },
+      run: { model: { provider: 'fake', id: 'fake-thinker' }, thinking: 'low' },
+    });
+    const file = (r as { tracked: ServerTrackedSession }).tracked.sessionFile;
+    expect((pool.getSession(file) as ServerTrackedSession).agentSession.model?.id).toBe('fake-thinker');
+    await pool.destroySession(file, 'idle');
+    const { tracked, error } = await pool.loadSession(file);
+    expect(error).toBeUndefined();
+    const reloaded = tracked as ServerTrackedSession;
+    expect(reloaded.agentSession.model?.id).toBe('fake-thinker');
+    expect(reloaded.agentSession.thinkingLevel).toBe('low');
+  }, 60_000);
+
+  it('a spawn asking for a model wherever does not have is refused, not run on another (shipmates D44)', async () => {
+    const { pool } = setup();
+    const r = await pool.spawnSession({ folder: freshDir('lane'), run: { model: { provider: 'nope', id: 'missing' } } });
+    expect(r).toEqual({ error: 'wherever has no model nope/missing (a custom model id is not supported here)' });
+  });
 
   it('a child the pool evicted is loaded again when a message waits for it (shipmates only wakes its own headless children)', async () => {
     const { pool, host } = setup();

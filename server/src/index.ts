@@ -1617,6 +1617,15 @@ async function main(): Promise<void> {
       }
     },
   });
+  // A spawned session's tool limits and appended prompt (shipmates D44) on
+  // every build of its agent: pi keeps neither in the transcript.
+  // It waits for shipmates' database to have been opened, so a session built
+  // right after a restart (a browser reconnecting) does not miss its limits.
+  if (shipmatesEnabled)
+    sessionPool.setSessionRunLimitsLookup(async (file) => {
+      await shipmates.ready();
+      return shipmatesHost.limitsFor(file);
+    });
   shipmates.start();
   // Transcripts of a cascaded delete go only once shipmates says the undo window
   // passed (D24): checked once shipmates is open, then hourly.

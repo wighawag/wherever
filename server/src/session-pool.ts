@@ -1,3 +1,4 @@
+import type { SpawnRun } from 'shipmates';
 import path from 'path';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -1068,6 +1069,19 @@ export type PoolEventListener = (
 export const RELOADING_REFUSAL =
   'The session is reloading, so this was not delivered. Try again once it is ready.';
 
+/**
+ * The limits a session was spawned with (shipmates D44, `SpawnRun`): pi's
+ * `--tools`, `--exclude-tools` and `--append-system-prompt`. pi keeps none of
+ * them in the transcript (unlike the model and thinking level), so EVERY build
+ * of the session's agent applies them again: the spawn, a wake after an
+ * unload, a /reload, and a human opening a terminal-spawned child here.
+ */
+export interface SessionRunLimits {
+  tools?: string[];
+  excludeTools?: string[];
+  appendSystemPrompt?: string;
+}
+
 export interface ServerTrackedSession {
   type: 'server';
   sessionId: string;
@@ -1328,6 +1342,17 @@ export class SessionPool {
 
   setServerSessionUnloadingHook(fn: ((sessionFile: string) => void) | undefined): void {
     this.serverSessionUnloading = fn;
+  }
+
+  /**
+   * The limits a session was spawned with, by transcript (shipmates-host.ts
+   * `limitsFor`, from shipmates' ownership record). Asked on every build that
+   * is not handed limits directly; unset (shipmates off) means none.
+   */
+  private sessionRunLimits: ((sessionFile: string) => SessionRunLimits | undefined | Promise<SessionRunLimits | undefined>) | undefined;
+
+  setSessionRunLimitsLookup(fn: ((sessionFile: string) => SessionRunLimits | undefined | Promise<SessionRunLimits | undefined>) | undefined): void {
+    this.sessionRunLimits = fn;
   }
 
   constructor(
@@ -1804,7 +1829,13 @@ export class SessionPool {
     }
   }
 
-  async loadSession(sessionFile: string, cwd?: string, modelStr?: string): Promise<{ tracked: TrackedSession; error?: string }> {
+  async loadSession(
+    sessionFile: string,
+    cwd?: string,
+    modelStr?: string,
+    /** A shipmates spawn of a fork (spawnSession). */
+    opts?: { thinkingLevel?: CreateAgentSessionOptions['thinkingLevel']; limits?: SessionRunLimits },
+  ): Promise<{ tracked: TrackedSession; error?: string }> {
     let resolvedFile = sessionFile;
 
     // Resolve short session ID/name (no path delimiters and doesn't end in .json or .jsonl) to full absolute path
@@ -1885,6 +1916,8 @@ export class SessionPool {
           sessionManager,
           model,
           modelRef,
+          thinkingLevel: opts?.thinkingLevel,
+          limits: opts?.limits,
           label: resolvedFile,
         });
 
@@ -1952,7 +1985,11 @@ export class SessionPool {
     repoVisibility?: 'private' | 'public',
     forceNew?: boolean,
     /** A scheduled isolated job's `thinking` (schedule.json): the new session's thinking level. */
-    opts?: { thinkingLevel?: CreateAgentSessionOptions['thinkingLevel'] },
+    opts?: {
+      thinkingLevel?: CreateAgentSessionOptions['thinkingLevel'];
+      /** A shipmates spawn's limits (spawnSession). */
+      limits?: SessionRunLimits;
+    },
   ): Promise<{ tracked: TrackedSession; error?: string; sessionFile?: string }> {
     let resolvedCwd = cwd;
     if (cwd.startsWith('~')) {
@@ -2132,6 +2169,7 @@ export class SessionPool {
           model,
           modelRef,
           thinkingLevel: opts?.thinkingLevel,
+          limits: opts?.limits,
           label: resolvedCwd,
         });
 
@@ -2383,9 +2421,30 @@ export class SessionPool {
     folder: string;
     title?: string;
     fork?: { sessionFile: string; entryId?: string };
+    /** How it runs (shipmates D44), already checked by the spawner. */
+    run?: SpawnRun;
   }): Promise<{ tracked: TrackedSession } | { error: string }> {
     const folder = normalizePath(opts.folder);
     if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) return { error: `no such folder: ${folder}` };
+    const run = opts.run;
+    // shipmates D44: a host that cannot honour the model refuses the spawn.
+    // createNewSession would otherwise fall back to the default model silently.
+    if (run?.model && !(await this.ensureModels()).find(run.model.provider, run.model.id)) {
+      return { error: `wherever has no model ${run.model.provider}/${run.model.id} (a custom model id is not supported here)` };
+    }
+    const modelStr = run?.model ? `${run.model.provider}:${run.model.id}` : undefined;
+    const limits: SessionRunLimits | undefined =
+      run && (run.tools || run.excludeTools || run.appendSystemPrompt)
+        ? {
+            ...(run.tools ? { tools: run.tools } : {}),
+            ...(run.excludeTools ? { excludeTools: run.excludeTools } : {}),
+            ...(run.appendSystemPrompt ? { appendSystemPrompt: run.appendSystemPrompt } : {}),
+          }
+        : undefined;
+    const buildOpts = {
+      ...(run?.thinking ? { thinkingLevel: run.thinking as CreateAgentSessionOptions['thinkingLevel'] } : {}),
+      ...(limits ? { limits } : {}),
+    };
     let tracked: TrackedSession;
     if (opts.fork) {
       let file: string | undefined;
@@ -2399,11 +2458,20 @@ export class SessionPool {
         return { error: `fork failed: ${(err as Error).message}` };
       }
       if (!file) return { error: `fork failed: ${opts.fork.sessionFile} has nothing to branch from` };
-      const r = await this.loadSession(normalizeSessionFile(file), folder);
+      const r = await this.loadSession(normalizeSessionFile(file), folder, modelStr, buildOpts);
       if (r.error) return { error: r.error };
       tracked = r.tracked;
+      // pi records the model and thinking level only for a NEW session; a fork
+      // carries its parent's, which the next load (after an idle unload or a
+      // restart) would restore: the parent's model, silently. Record the asked ones.
+      if (tracked.type === 'server' && (run?.model || run?.thinking)) {
+        const sm = tracked.agentSession.sessionManager;
+        const m = tracked.agentSession.model;
+        if (run.model && m) sm.appendModelChange(m.provider, m.id);
+        if (run.thinking) sm.appendThinkingLevelChange(tracked.agentSession.thinkingLevel);
+      }
     } else {
-      const r = await this.createNewSession(folder, undefined, false, false, undefined, true);
+      const r = await this.createNewSession(folder, modelStr, false, false, undefined, true, buildOpts);
       if (r.error) return { error: r.error };
       tracked = r.tracked;
     }
@@ -3551,9 +3619,20 @@ export class SessionPool {
     modelRef?: { provider: string; id: string };
     thinkingLevel?: CreateAgentSessionOptions['thinkingLevel'];
     sessionStartEvent?: CreateAgentSessionOptions['sessionStartEvent'];
+    /** A spawn's limits, before shipmates has bound the new transcript; otherwise looked up. */
+    limits?: SessionRunLimits;
     label: string;
   }): Promise<{ agentSession: AgentSession; conversationSignal: ConversationModeSignal; humanInput: HumanInputMarker }> {
     const settingsManager = SettingsManager.create(opts.cwd, this.agentDir);
+    let limits = opts.limits;
+    if (!limits) {
+      const file = opts.sessionManager.getSessionFile();
+      try {
+        limits = file ? await this.sessionRunLimits?.(normalizeSessionFile(file)) : undefined;
+      } catch (err) {
+        console.warn(`[wherever] could not read the spawn limits of ${file}: ${(err as Error).message}`);
+      }
+    }
     // The conversation-mode signal is an INLINE pi extension (the SDK-supported
     // way to get a before_agent_start hook on a server-created session, the
     // counterpart of the pi.on(...) the CLI-bridge extension registers). It is
@@ -3585,6 +3664,8 @@ export class SessionPool {
       // it registers this very session as a CLI and loops takeover/handback. The
       // identification rule is documented at isCliBridgeExtensionPath.
       extensionsOverride: withoutCliBridgeExtension,
+      // As `pi --append-system-prompt`: it replaces a discovered APPEND_SYSTEM.md.
+      ...(limits?.appendSystemPrompt ? { appendSystemPrompt: [limits.appendSystemPrompt] } : {}),
     });
     await resourceLoader.reload();
     // Before createAgentSession picks the model: see registerExtensionProviders.
@@ -3615,6 +3696,8 @@ export class SessionPool {
       // Plus, while `assistantFolder` is configured, the assistant tools (see
       // composeServerAgentParts).
       customTools: parts.customTools,
+      ...(limits?.tools ? { tools: limits.tools } : {}),
+      ...(limits?.excludeTools ? { excludeTools: limits.excludeTools } : {}),
       sessionStartEvent: opts.sessionStartEvent,
     });
     // Start the extensions BEFORE the session is tracked or reaches a client:

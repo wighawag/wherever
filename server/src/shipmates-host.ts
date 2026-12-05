@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Shipmates, ShipmatesHost, SpawnRequest, SpawnResult, StopOutcome } from 'shipmates';
+import type { Shipmates, ShipmatesHost, SpawnRequest, SpawnResult, SpawnRun, StopOutcome } from 'shipmates';
+import type { SessionRunLimits } from './session-pool.js';
 
 /**
  * wherever as shipmates' HOST for spawn and stop (shipmates D20, D26, D28, D30;
@@ -12,7 +13,11 @@ import type { Shipmates, ShipmatesHost, SpawnRequest, SpawnResult, StopOutcome }
  *   another transcript when asked), with a live agent and NOTHING sent into it:
  *   shipmates delivers the first prompt itself, as a `spawn` message from the
  *   owner with origin `agent`, which wakes the idle session. No human-input
- *   mark is ever emitted for it. Resolves once the session exists.
+ *   mark is ever emitted for it. Resolves once the session exists. It runs as
+ *   the spawn asked (shipmates D44, `req.run`): a model wherever does not have
+ *   is refused, not replaced; the tool limits and appended prompt are applied
+ *   again on every later build of its agent (`limitsFor`), since pi keeps
+ *   neither in the transcript.
  * - `stop` aborts only that session's current run; the session stays, and
  *   nothing it owns is touched. `not-mine` for a session outside the pool.
  * - @shipmates/pi delivers only inside a LOADED session, and the pool unloads
@@ -63,6 +68,7 @@ export interface ShipmatesHostPool {
     folder: string;
     title?: string;
     fork?: { sessionFile: string; entryId?: string };
+    run?: SpawnRun;
   }): Promise<{ tracked: { sessionFile: string } } | { error: string }>;
   getSession(sessionFileOrId: string): { sessionFile: string } | null;
   isStreaming(sessionFileOrId: string): boolean;
@@ -118,6 +124,7 @@ export class WhereverShipmatesHost implements ShipmatesHost {
       folder: req.folder,
       ...(req.title ? { title: req.title } : {}),
       ...(req.fork ? { fork: req.fork } : {}),
+      ...(req.run ? { run: req.run } : {}),
     });
     if ('error' in r) throw new Error(r.error);
     const sessionFile = r.tracked.sessionFile;
@@ -139,6 +146,23 @@ export class WhereverShipmatesHost implements ShipmatesHost {
     if (!this.opts.pool.isStreaming(tracked.sessionFile)) return 'not-running';
     await this.opts.pool.abortSession(tracked.sessionFile);
     return 'stopped';
+  }
+
+  /**
+   * The limits `sessionFile` was spawned with (shipmates D44), from shipmates'
+   * ownership record, which outlives the process and covers a child any
+   * process spawned (a terminal pi's, opened here later). Undefined for a
+   * session that was not spawned, or spawned without limits.
+   */
+  limitsFor(sessionFile: string): SessionRunLimits | undefined {
+    const k = this.opts.shipmates();
+    const run = k?.ownership(sessionFile)?.detail?.run as SpawnRun | undefined;
+    if (!run || (!run.tools && !run.excludeTools && !run.appendSystemPrompt)) return undefined;
+    return {
+      ...(run.tools ? { tools: run.tools } : {}),
+      ...(run.excludeTools ? { excludeTools: run.excludeTools } : {}),
+      ...(run.appendSystemPrompt ? { appendSystemPrompt: run.appendSystemPrompt } : {}),
+    };
   }
 
   /** The sessions this server spawned (by file), oldest first. */
