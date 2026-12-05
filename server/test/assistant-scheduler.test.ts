@@ -112,8 +112,11 @@ class FakePool implements SchedulerPoolPort {
     if (!this.available) throw new Error('unknown');
     return this.available.map((s) => ({ provider: s.slice(0, s.indexOf(':')), modelId: s.slice(s.indexOf(':') + 1) }));
   };
+  /** Set: every send rejects with this message. */
+  failSend?: string;
   async sendUserMessage(file: string, text: string, _b?: 'steer' | 'followUp', _c?: boolean, origin?: string) {
     this.sent.push({ file, text, origin });
+    if (this.failSend) throw new Error(this.failSend);
   }
   getSession(file: string) {
     return this.sessions.get(file) ?? null;
@@ -397,6 +400,17 @@ describe('AssistantScheduler: an isolated job\'s model and thinking', () => {
     });
     const listed = scheduler.list().jobs[0];
     expect(listed.last?.modelFallback?.requested).toBe('gone:model');
+  });
+
+  it('a send that fails after a fallback keeps the fallback on the failed entry (the listing shows the latest)', async () => {
+    const { scheduler, pool, folder, stateDir } = setup();
+    pool.available = ['def:default'];
+    pool.failSend = 'boom';
+    writeJobs(folder, [iso({ model: 'gone:model' })]);
+    await scheduler.start();
+    await scheduler.idle();
+    expect(runLog(stateDir).map((e) => e.outcome)).toEqual(['fired', 'failed']);
+    expect(scheduler.list().jobs[0].last).toMatchObject({ outcome: 'failed', error: 'boom', modelFallback: { requested: 'gone:model' } });
   });
 
   it('a model the session could not get (listed, but the pool fell back) is recorded as a fallback too', async () => {

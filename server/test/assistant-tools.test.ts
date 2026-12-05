@@ -282,6 +282,9 @@ describe('assistant_schedule_add: an isolated job\'s model and thinking', () => 
     expect(bad.isError).toBe(true);
     expect(bad.content[0]!.text).toMatch(/model "anthropic:gone" is not available \(available: ollama:kimi-k3.1-pro:cloud\)/);
     expect(readSchedule(folder).jobs).toHaveLength(1);
+
+    const malformed = await tools.assistant_schedule_add!.execute('t4', { name: 'X', prompt: 'p', mode: 'isolated', at: 'now', model: 'sonnet' });
+    expect(malformed.content[0]!.text).toMatch(/"model" must be "provider:id"/);
   });
 
   it.each([

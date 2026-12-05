@@ -53,7 +53,7 @@ beforeAll(async () => {
   fs.writeFileSync(
     path.join(agentDir, 'models.json'),
     JSON.stringify({
-      providers: { fake: { baseUrl: fake.url, api: 'anthropic-messages', apiKey: 'test-key', models: [{ id: 'fake-model' }] } },
+      providers: { fake: { baseUrl: fake.url, api: 'anthropic-messages', apiKey: 'test-key', models: [{ id: 'fake-model' }, { id: 'cheap:model', reasoning: true }] } },
     }),
   );
   fs.writeFileSync(path.join(agentDir, 'settings.json'), JSON.stringify({ defaultProvider: 'fake', defaultModel: 'fake-model' }));
@@ -202,5 +202,31 @@ describe('AssistantScheduler with the real pool', () => {
     expect(jobEvent.dest).toBe('schedule:iso');
     expect(scheduler.jobForSession(jobEvent.file)).toBe('iso');
     expect(timeline(events, file)).toEqual(['user none: keep busy']);
+  }, 60_000);
+
+  it('an isolated job runs on its own model (an id with a colon) and thinking level, and the run log records it', async () => {
+    const { pool, stateDir, scheduler, writeJobs } = await setup();
+    writeJobs([{ id: 'cheap', name: 'Cheap', at: 'now', mode: 'isolated', prompt: 'cheap work', enabled: true, model: 'fake:cheap:model', thinking: 'high' }]);
+    await scheduler.tick();
+    await until(() => scheduler.list().jobs[0]?.last?.outcome === 'fired');
+    const entry = scheduler.list().jobs[0]!.last!;
+    expect(entry.model).toBe('fake:cheap:model');
+    expect(entry.modelFallback).toBeUndefined();
+    const tracked = pool.getSession(entry.sessionFile!) as any;
+    expect(tracked.agentSession.model.id).toBe('cheap:model');
+    expect(tracked.agentSession.thinkingLevel).toBe('high');
+    await until(() => fake.requests().some((r: any) => r.model === 'cheap:model'));
+    expect(fs.readFileSync(path.join(stateDir, 'assistant-runs.jsonl'), 'utf8')).toContain('"model":"fake:cheap:model"');
+  }, 60_000);
+
+  it('an isolated job whose model is gone still runs, on the default, and says so', async () => {
+    const { scheduler, writeJobs } = await setup();
+    writeJobs([{ id: 'gone', name: 'Gone', at: 'now', mode: 'isolated', prompt: 'work anyway', enabled: true, model: 'fake:missing' }]);
+    await scheduler.tick();
+    await until(() => scheduler.list().jobs[0]?.last?.outcome === 'fired');
+    const entry = scheduler.list().jobs[0]!.last!;
+    expect(entry.model).toBe('fake:fake-model');
+    expect(entry.modelFallback).toMatchObject({ requested: 'fake:missing' });
+    await until(() => fake.requests().some((r: any) => r.messages?.some((m: any) => textOf(m).includes('work anyway'))));
   }, 60_000);
 });

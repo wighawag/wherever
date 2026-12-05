@@ -14,6 +14,7 @@ import {
   jobTimeSpec,
   planJob,
   ScheduleValidationError,
+  parseJobModel,
   type InvalidJob,
   type JobPlan,
   type JobThinkingLevel,
@@ -480,7 +481,8 @@ export class AssistantScheduler {
    * unavailable model falls back to the default (`startIsolated`).
    */
   async addJob(input: Omit<ScheduleJob, 'id'> & { id?: string }): Promise<ScheduleJob> {
-    if (typeof input.model === 'string' && input.type !== 'command' && input.mode === 'isolated') {
+    // A malformed model is left to the store's validation (its "provider:id" message).
+    if (typeof input.model === 'string' && parseJobModel(input.model) && input.type !== 'command' && input.mode === 'isolated') {
       const available = await this.availableModelIds();
       if (available && !available.includes(input.model)) {
         const shown = available.slice(0, 40).join(', ');
@@ -770,6 +772,8 @@ export class AssistantScheduler {
     const jobsDir = path.join(this.folder, 'jobs');
     const task = (async () => {
       let sessionFile: string | null = null;
+      /** The model facts of the `fired` entry, repeated on a later `failed` one so the listing keeps them. */
+      let modelInfo: Pick<RunEntry, 'model' | 'modelFallback'> = {};
       try {
         fs.mkdirSync(jobsDir, { recursive: true });
         // A job's model that has gone away never stops the run: the session gets
@@ -804,10 +808,8 @@ export class AssistantScheduler {
           );
         }
         this.jobSessions.set(sessionFile, job.id);
-        this.record(job, scheduledFor, 'fired', sessionFile, undefined, {
-          ...(used ? { model: used } : {}),
-          ...(fallback ? { modelFallback: fallback } : {}),
-        });
+        modelInfo = { ...(used ? { model: used } : {}), ...(fallback ? { modelFallback: fallback } : {}) };
+        this.record(job, scheduledFor, 'fired', sessionFile, undefined, modelInfo);
       } catch (err) {
         console.error(`[wherever] assistant scheduler: isolated job "${job.id}" could not start: ${errMessage(err)}`);
         this.record(job, scheduledFor, 'failed', sessionFile, errMessage(err));
@@ -820,7 +822,7 @@ export class AssistantScheduler {
         await this.pool.sendUserMessage(sessionFile, formatScheduledPrompt(job), undefined, false, scheduleOrigin(job.id));
       } catch (err) {
         console.error(`[wherever] assistant scheduler: isolated job "${job.id}" failed: ${errMessage(err)}`);
-        this.record(job, scheduledFor, 'failed', sessionFile, errMessage(err));
+        this.record(job, scheduledFor, 'failed', sessionFile, errMessage(err), modelInfo);
       }
     })();
     this.track_(task);
