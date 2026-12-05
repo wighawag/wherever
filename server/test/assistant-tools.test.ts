@@ -260,6 +260,44 @@ describe('assistant_schedule_add: command jobs (ADR 0028)', () => {
   });
 });
 
+describe('assistant_schedule_add: an isolated job\'s model and thinking', () => {
+  it('writes model and thinking, checked against the available models, and the listing shows them', async () => {
+    const { folder, tools, pool } = await setup();
+    (pool as any).getAvailableModels = async () => [{ provider: 'ollama', modelId: 'kimi-k3.1-pro:cloud' }];
+    const r = await tools.assistant_schedule_add!.execute('t1', {
+      name: 'Cheap brief',
+      prompt: 'brief',
+      mode: 'isolated',
+      cron: '0 8 * * *',
+      model: 'ollama:kimi-k3.1-pro:cloud',
+      thinking: 'low',
+    });
+    expect(r.isError).toBeUndefined();
+    expect(readSchedule(folder).jobs[0]).toMatchObject({ model: 'ollama:kimi-k3.1-pro:cloud', thinking: 'low', mode: 'isolated' });
+    expect(r.content[0]!.text).toContain('isolated, model ollama:kimi-k3.1-pro:cloud, thinking low');
+    const list = await tools.assistant_schedule_list!.execute('t2', {});
+    expect(list.content[0]!.text).toContain('isolated, model ollama:kimi-k3.1-pro:cloud, thinking low');
+
+    const bad = await tools.assistant_schedule_add!.execute('t3', { name: 'X', prompt: 'p', mode: 'isolated', at: 'now', model: 'anthropic:gone' });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0]!.text).toMatch(/model "anthropic:gone" is not available \(available: ollama:kimi-k3.1-pro:cloud\)/);
+    expect(readSchedule(folder).jobs).toHaveLength(1);
+  });
+
+  it.each([
+    ['a model on an inline job', { name: 'x', at: 'now', mode: 'inline', prompt: 'p', model: 'a:b' }],
+    ['thinking on an inline job', { name: 'x', at: 'now', mode: 'inline', prompt: 'p', thinking: 'low' }],
+    ['a model on a command job', { name: 'x', at: 'now', command: 'true', model: 'a:b' }],
+    ['a malformed model', { name: 'x', at: 'now', mode: 'isolated', prompt: 'p', model: 'sonnet' }],
+    ['an unknown thinking level', { name: 'x', at: 'now', mode: 'isolated', prompt: 'p', thinking: 'ultra' }],
+  ])('%s is an isError result and writes nothing', async (_label, params) => {
+    const { folder, tools } = await setup();
+    const r = await tools.assistant_schedule_add!.execute('t1', params);
+    expect(r.isError).toBe(true);
+    expect(fs.existsSync(scheduleFile(folder))).toBe(false);
+  });
+});
+
 describe('assistant_schedule_list / assistant_schedule_remove', () => {
   it("marks the caller's jobs and shows done and invalid entries with last / next run", async () => {
     const { folder, scheduler, stateDir } = await setup();

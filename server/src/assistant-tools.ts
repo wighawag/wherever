@@ -2,7 +2,7 @@ import path from 'node:path';
 import { Type } from 'typebox';
 import type { BeforeAgentStartEvent, ExtensionAPI, InlineExtension, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { isValidTimeZone } from './assistant-cron.js';
-import { ScheduleFileError, ScheduleValidationError, isCommandJob, type CommandNotifyOn, type JobMode, type ScheduleJob } from './assistant-schedule.js';
+import { ScheduleFileError, ScheduleValidationError, isCommandJob, type CommandNotifyOn, type JobMode, type JobThinkingLevel, type ScheduleJob } from './assistant-schedule.js';
 import type { ListedJob, PresentRequest, PresentResult, ScheduleListing } from './assistant-scheduler.js';
 import type { ChannelFile, ChannelNotification, NotifyOutcome } from './assistant-channels.js';
 import { resolveAttachPath } from './attach-file-tool.js';
@@ -178,6 +178,9 @@ export async function scheduleAdd(backend: AssistantScheduleBackend, caller: Ass
   }
   if (hasCommand) {
     if (a.mode !== undefined) return { ok: false, error: '"mode" applies to prompt jobs only; a command job runs on its own, with no session' };
+    if (a.model !== undefined || a.thinking !== undefined) {
+      return { ok: false, error: '"model" and "thinking" apply to isolated prompt jobs only; a command job runs with no model' };
+    }
     if (a.notifyOn !== undefined && a.notifyOn !== 'never' && a.notifyOn !== 'failure' && a.notifyOn !== 'always') {
       return { ok: false, error: '"notifyOn" must be "never", "failure" or "always"' };
     }
@@ -200,7 +203,15 @@ export async function scheduleAdd(backend: AssistantScheduleBackend, caller: Ass
         enabled: true,
         ...origin,
       }
-    : { ...timing, mode: a.mode as JobMode, prompt: a.prompt as string, enabled: true, ...origin };
+    : {
+        ...timing,
+        mode: a.mode as JobMode,
+        prompt: a.prompt as string,
+        ...(a.model !== undefined && a.model !== '' ? { model: a.model as string } : {}),
+        ...(a.thinking !== undefined && a.thinking !== '' ? { thinking: a.thinking as JobThinkingLevel } : {}),
+        enabled: true,
+        ...origin,
+      };
   let job: ScheduleJob;
   try {
     job = await backend.addJob(input);
@@ -213,7 +224,7 @@ export async function scheduleAdd(backend: AssistantScheduleBackend, caller: Ass
     ok: true,
     text: isCommandJob(job)
       ? `Scheduled command job "${job.name}" (id ${job.id}): ${describeTiming(job, listed?.timezone)}, ${describeKind(job)}${when}. It runs with no assistant turn.`
-      : `Scheduled "${job.name}" (id ${job.id}): ${describeTiming(job, listed?.timezone)}, ${job.mode}${when}. It runs as the assistant.`,
+      : `Scheduled "${job.name}" (id ${job.id}): ${describeTiming(job, listed?.timezone)}, ${describeKind(job)}${when}. It runs as the assistant.`,
     details: { job, next: listed?.next ?? null, timezone: listed?.timezone ?? null },
   };
 }
@@ -233,7 +244,8 @@ export function scheduleList(backend: AssistantScheduleBackend, caller: Assistan
   if (listing.jobs.length === 0) lines.push('- (none)');
   for (const j of listing.jobs) {
     const exit = j.last?.exitCode !== undefined ? ` (exit ${j.last.exitCode})` : j.last?.error && j.last.mode === 'command' ? ` (${j.last.error})` : '';
-    const last = j.last ? `, last ${j.last.outcome} ${j.last.time}${exit}` : '';
+    const fellBack = j.last?.modelFallback ? ` (model ${j.last.modelFallback.requested} unavailable, ran with ${j.last.model ?? 'the default'})` : '';
+    const last = j.last ? `, last ${j.last.outcome} ${j.last.time}${exit}${fellBack}` : '';
     lines.push(
       `- ${mine(j) ? '[yours] ' : ''}${j.job.id} "${j.job.name}": ${describeTiming(j.job, j.timezone)}, ${describeKind(j.job)}, ` +
         `${j.job.enabled ? '' : 'disabled, '}${j.state}${j.next ? `, next ${j.next}` : ''}${last}` +
@@ -599,9 +611,12 @@ function describeTiming(job: ScheduleJob, effectiveTz: string | undefined): stri
   return `${when} (${tz})`;
 }
 
-/** A prompt job's mode, or a command job's command and directory. */
+/** A prompt job's mode (and model / thinking), or a command job's command and directory. */
 function describeKind(job: ScheduleJob): string {
-  if (!isCommandJob(job)) return job.mode ?? '';
+  if (!isCommandJob(job)) {
+    if (job.mode !== 'isolated') return job.mode ?? '';
+    return `isolated, model ${job.model ?? 'default'}${job.thinking ? `, thinking ${job.thinking}` : ''}`;
+  }
   const where = job.cwd ?? (job.originCwd ? `${job.originCwd} (else the assistant folder)` : 'the assistant folder');
   const notify = job.notify && job.notify.on !== 'never' ? `, notifies on ${job.notify.on}` : '';
   return `command \`${job.command}\` in ${where}${notify}`;
@@ -680,6 +695,18 @@ export function createAssistantTools(hooks: AssistantSessionHooks, caller: () =>
             description:
               'Command jobs: notify the user of the outcome (exit status and the end of the output). Default "never" (the command can notify itself with `wherever notify`).',
           }),
+        ),
+        model: Type.Optional(
+          Type.String({
+            description:
+              'Isolated prompt jobs: the model to run with, "provider:id" (e.g. "anthropic:claude-sonnet-4-5"; the id may contain colons). Omit for the default model. Must be an available model.',
+          }),
+        ),
+        thinking: Type.Optional(
+          Type.Union(
+            [Type.Literal('off'), Type.Literal('minimal'), Type.Literal('low'), Type.Literal('medium'), Type.Literal('high'), Type.Literal('xhigh'), Type.Literal('max')],
+            { description: 'Isolated prompt jobs: the thinking level to run with (clamped to what the model supports). Omit for the default.' },
+          ),
         ),
         cron: Type.Optional(Type.String({ description: '5-field cron for a recurring job, e.g. "0 8 * * *" (every day at 08:00). Exactly one of cron / at.' })),
         at: Type.Optional(

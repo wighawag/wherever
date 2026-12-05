@@ -1944,7 +1944,16 @@ export class SessionPool {
    * folder-sharing risk that the dedupe used to prevent is carried by the
    * folder-conflict banner (read-only until "Continue anyway") instead.
    */
-  async createNewSession(cwd: string, modelStr?: string, gitInit?: boolean, createRemote?: boolean, repoVisibility?: 'private' | 'public', forceNew?: boolean): Promise<{ tracked: TrackedSession; error?: string; sessionFile?: string }> {
+  async createNewSession(
+    cwd: string,
+    modelStr?: string,
+    gitInit?: boolean,
+    createRemote?: boolean,
+    repoVisibility?: 'private' | 'public',
+    forceNew?: boolean,
+    /** A scheduled isolated job's `thinking` (schedule.json): the new session's thinking level. */
+    opts?: { thinkingLevel?: CreateAgentSessionOptions['thinkingLevel'] },
+  ): Promise<{ tracked: TrackedSession; error?: string; sessionFile?: string }> {
     let resolvedCwd = cwd;
     if (cwd.startsWith('~')) {
       resolvedCwd = path.join(os.homedir(), cwd.slice(1));
@@ -2122,6 +2131,7 @@ export class SessionPool {
           sessionManager,
           model,
           modelRef,
+          thinkingLevel: opts?.thinkingLevel,
           label: resolvedCwd,
         });
 

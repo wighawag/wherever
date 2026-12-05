@@ -13,8 +13,10 @@ import {
   isCommandJob,
   jobTimeSpec,
   planJob,
+  ScheduleValidationError,
   type InvalidJob,
   type JobPlan,
+  type JobThinkingLevel,
   type RunEntry,
   type ScheduleJob,
   type ScheduleStoreOptions,
@@ -86,7 +88,14 @@ export interface SchedulerPoolPort {
     createRemote?: boolean,
     repoVisibility?: 'private' | 'public',
     forceNew?: boolean,
-  ): Promise<{ tracked: { sessionFile: string; sessionId: string; cwd: string }; error?: string }>;
+    opts?: { thinkingLevel?: JobThinkingLevel },
+  ): Promise<{ tracked: { sessionFile: string; sessionId: string; cwd: string; model?: string }; error?: string }>;
+  /**
+   * The models a session can use now (`SessionPool.getAvailableModels`). Absent
+   * (tests, a pool that cannot tell): a job's `model` is passed through
+   * unchecked, and only the model the session really got reveals a fallback.
+   */
+  getAvailableModels?(cwd?: string): Promise<ReadonlyArray<{ provider: string; modelId: string }>>;
   sendUserMessage(
     sessionFile: string,
     text: string,
@@ -464,8 +473,22 @@ export class AssistantScheduler {
     return changed;
   }
 
-  /** Add a job through the store's write queue, then tick (an `at: "now"` job fires at once). */
+  /**
+   * Add a job through the store's write queue, then tick (an `at: "now"` job
+   * fires at once). A `model` that is not among the available models is refused
+   * here (nothing written); a hand edit is not checked until it fires, where an
+   * unavailable model falls back to the default (`startIsolated`).
+   */
   async addJob(input: Omit<ScheduleJob, 'id'> & { id?: string }): Promise<ScheduleJob> {
+    if (typeof input.model === 'string' && input.type !== 'command' && input.mode === 'isolated') {
+      const available = await this.availableModelIds();
+      if (available && !available.includes(input.model)) {
+        const shown = available.slice(0, 40).join(', ');
+        throw new ScheduleValidationError([
+          `model "${input.model}" is not available (available: ${shown || 'none'}${available.length > 40 ? ', ...' : ''})`,
+        ]);
+      }
+    }
     const job = await this.store.addJob(input);
     void this.tick();
     return job;
@@ -730,6 +753,18 @@ export class AssistantScheduler {
     this.startIsolated(job, scheduledFor);
   }
 
+  /** `provider:id` of every available model, or null when the pool cannot tell (or the lookup failed). */
+  private async availableModelIds(): Promise<string[] | null> {
+    if (!this.pool.getAvailableModels) return null;
+    try {
+      const models = await this.pool.getAvailableModels(path.join(this.folder, 'jobs'));
+      return models.map((m) => `${m.provider}:${m.modelId}`);
+    } catch (err) {
+      console.warn(`[wherever] assistant scheduler: could not list the available models: ${errMessage(err)}`);
+      return null;
+    }
+  }
+
   private startIsolated(job: ScheduleJob, scheduledFor: number): void {
     this.startingIsolated.add(job.id);
     const jobsDir = path.join(this.folder, 'jobs');
@@ -737,11 +772,42 @@ export class AssistantScheduler {
       let sessionFile: string | null = null;
       try {
         fs.mkdirSync(jobsDir, { recursive: true });
-        const created = await this.pool.createNewSession(jobsDir, undefined, undefined, undefined, undefined, true);
+        // A job's model that has gone away never stops the run: the session gets
+        // the default and the run entry says so (`modelFallback`).
+        let model = job.model;
+        let fallback: RunEntry['modelFallback'];
+        if (model) {
+          const available = await this.availableModelIds();
+          if (available && !available.includes(model)) {
+            fallback = { requested: model, reason: 'not among the available models' };
+            model = undefined;
+          }
+        }
+        const created = await this.pool.createNewSession(
+          jobsDir,
+          model,
+          undefined,
+          undefined,
+          undefined,
+          true,
+          job.thinking ? { thinkingLevel: job.thinking } : undefined,
+        );
         if (created.error || !created.tracked) throw new Error(created.error || 'could not create the job session');
         sessionFile = created.tracked.sessionFile;
+        const used = created.tracked.model || undefined;
+        if (model && used !== undefined && used !== model) {
+          fallback = { requested: model, reason: 'the session could not be created with it' };
+        }
+        if (fallback) {
+          console.warn(
+            `[wherever] assistant scheduler: isolated job "${job.id}" asked for model "${fallback.requested}" (${fallback.reason}); running with the default${used ? ` (${used})` : ''}`,
+          );
+        }
         this.jobSessions.set(sessionFile, job.id);
-        this.record(job, scheduledFor, 'fired', sessionFile);
+        this.record(job, scheduledFor, 'fired', sessionFile, undefined, {
+          ...(used ? { model: used } : {}),
+          ...(fallback ? { modelFallback: fallback } : {}),
+        });
       } catch (err) {
         console.error(`[wherever] assistant scheduler: isolated job "${job.id}" could not start: ${errMessage(err)}`);
         this.record(job, scheduledFor, 'failed', sessionFile, errMessage(err));
@@ -975,7 +1041,14 @@ export class AssistantScheduler {
     }
   }
 
-  private record(job: ScheduleJob, scheduledFor: number, outcome: RunEntry['outcome'], sessionFile: string | null = null, error?: string): void {
+  private record(
+    job: ScheduleJob,
+    scheduledFor: number,
+    outcome: RunEntry['outcome'],
+    sessionFile: string | null = null,
+    error?: string,
+    extra?: Pick<RunEntry, 'model' | 'modelFallback'>,
+  ): void {
     this.requireRunLog().append({
       jobId: job.id,
       time: new Date(this.clock.now()).toISOString(),
@@ -984,6 +1057,7 @@ export class AssistantScheduler {
       outcome,
       ...(sessionFile ? { sessionFile } : {}),
       ...(error ? { error } : {}),
+      ...extra,
     });
   }
 

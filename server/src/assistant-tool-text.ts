@@ -37,7 +37,8 @@ export const ASSISTANT_SCHEDULE_ADD_TEXT: AssistantToolText = {
     '`mode` "inline" delivers the prompt into the current assistant conversation once it is idle; "isolated" ' +
     'runs it at once in a fresh side session (use it for long, slow or possibly urgent work). A scheduled job ' +
     'is silent: it reaches the user only if the job itself notifies them. The prompt must not start with "!".' +
-    ' To run a shell command with NO assistant turn (a periodic tool, a script), give `command` instead of `prompt` and `mode`: it runs directly as the server user (`/bin/sh -c`, in `cwd`, default this session\'s folder), with WHEREVER_NOTIFY_SOCKET set so it can notify the user itself with `wherever notify --title ... --body ...`; `notifyOn` ("failure" or "always") also notifies the user of its outcome.',
+    ' To run a shell command with NO assistant turn (a periodic tool, a script), give `command` instead of `prompt` and `mode`: it runs directly as the server user (`/bin/sh -c`, in `cwd`, default this session\'s folder), with WHEREVER_NOTIFY_SOCKET set so it can notify the user itself with `wherever notify --title ... --body ...`; `notifyOn` ("failure" or "always") also notifies the user of its outcome.' +
+    ' An isolated job can set `model` ("provider:id", an available model) and `thinking` to run on a cheaper or stronger model than the default; an inline job always runs with the assistant conversation\'s model.',
   promptSnippet:
     "Schedule a job (cron or one-shot `at`) that runs as the wherever assistant; jobs follow the user's timezone unless `tz` is set",
   promptGuidelines: [
@@ -45,6 +46,7 @@ export const ASSISTANT_SCHEDULE_ADD_TEXT: AssistantToolText = {
     'Leave tz unset on assistant_schedule_add unless the time is pinned to a place; an unset tz follows the user wherever they are.',
     'Use assistant_schedule_add with mode "isolated" (and at "now" to start immediately) for long, slow or possibly urgent work, so it never waits behind a conversation.',
     'Use assistant_schedule_add with `command` instead of a prompt for a recurring shell command that needs no judgement (it costs no model turn); keep prompts for work that needs the assistant to think.',
+    'Use assistant_schedule_add with `model` (and optionally `thinking`) on an isolated job when the work is routine and a cheaper model will do; omit it to use the default model.',
   ],
 };
 

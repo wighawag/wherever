@@ -51,6 +51,23 @@ export const MAX_COMMAND_TIMEOUT_SECONDS = 2_147_483;
 /** `prompt` (absent = prompt): an assistant turn. `command`: a shell command run with no turn (ADR 0028). */
 export type JobType = 'prompt' | 'command';
 
+/** The thinking levels a job's `thinking` may ask for (pi's `THINKING_LEVEL_OPTIONS`). */
+export const JOB_THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type JobThinkingLevel = (typeof JOB_THINKING_LEVELS)[number];
+
+/**
+ * Split a job's `model` (`provider:id`) at its FIRST colon, as the pool does
+ * (`SessionPool.parseModelStr`): the id may itself contain colons
+ * (`ollama:kimi-k3.1-pro:cloud` is provider `ollama`, id `kimi-k3.1-pro:cloud`).
+ * Null when either side is empty or the string holds whitespace.
+ */
+export function parseJobModel(model: string): { provider: string; id: string } | null {
+  if (/\s/.test(model)) return null;
+  const i = model.indexOf(':');
+  if (i <= 0 || i === model.length - 1) return null;
+  return { provider: model.slice(0, i), id: model.slice(i + 1) };
+}
+
 /** When a command job's outcome becomes a notification. */
 export type CommandNotifyOn = 'never' | 'failure' | 'always';
 
@@ -70,6 +87,14 @@ export interface ScheduleJob {
   mode?: JobMode;
   /** Required for a prompt job (never starting with `!`); a command job has none. */
   prompt?: string;
+  /**
+   * Isolated prompt job only: the model its session is created with, `provider:id`
+   * (split at the first colon). Unset = the jobs folder's default. Gone at fire
+   * time = the run falls back to the default and its run entry says so.
+   */
+  model?: string;
+  /** Isolated prompt job only: the thinking level its session is created with. Unset = the default. */
+  thinking?: JobThinkingLevel;
   /** Command job only: the shell command (`/bin/sh -c`). */
   command?: string;
   /** Command job only: absolute directory to run in (default: `originCwd`, else the assistant folder). */
@@ -146,9 +171,19 @@ export function validateJob(raw: unknown): { ok: true; job: ScheduleJob; cron?: 
         if (n.title !== undefined && !isNonEmptyString(n.title)) errors.push('"notify.title" must be a non-empty string');
       }
     }
+    if (r.model !== undefined) errors.push('"model" applies to isolated prompt jobs only; a command job has no model');
+    if (r.thinking !== undefined) errors.push('"thinking" applies to isolated prompt jobs only; a command job has no model');
   } else {
     if (r.mode !== 'inline' && r.mode !== 'isolated') errors.push('"mode" must be "inline" or "isolated"');
     if (!isNonEmptyString(r.prompt)) errors.push('"prompt" must be a non-empty string');
+    if (r.model !== undefined) {
+      if (typeof r.model !== 'string' || !parseJobModel(r.model)) errors.push('"model" must be "provider:id" (e.g. "anthropic:claude-sonnet-4-5")');
+      else if (r.mode === 'inline') errors.push('"model" applies to isolated jobs only; an inline job runs in the current assistant conversation, with its model');
+    }
+    if (r.thinking !== undefined) {
+      if (!(JOB_THINKING_LEVELS as readonly unknown[]).includes(r.thinking)) errors.push(`"thinking" must be one of ${JOB_THINKING_LEVELS.join(', ')}`);
+      else if (r.mode === 'inline') errors.push('"thinking" applies to isolated jobs only; an inline job runs in the current assistant conversation, with its thinking level');
+    }
   }
   if (typeof r.enabled !== 'boolean') errors.push('"enabled" must be true or false');
   if (r.tz !== undefined && !isValidTimeZone(r.tz)) errors.push(`"tz" is not a known IANA timezone: ${JSON.stringify(r.tz)}`);
@@ -200,7 +235,12 @@ export function validateJob(raw: unknown): { ok: true; job: ScheduleJob; cron?: 
               }
             : {}),
         }
-      : { mode: r.mode as JobMode, prompt: r.prompt as string }),
+      : {
+          mode: r.mode as JobMode,
+          prompt: r.prompt as string,
+          ...(r.model !== undefined ? { model: r.model as string } : {}),
+          ...(r.thinking !== undefined ? { thinking: r.thinking as JobThinkingLevel } : {}),
+        }),
     enabled: r.enabled as boolean,
     ...(r.originSessionId !== undefined ? { originSessionId: r.originSessionId as string } : {}),
     ...(r.originCwd !== undefined ? { originCwd: r.originCwd as string } : {}),
@@ -267,6 +307,10 @@ export interface RunEntry {
   /** The session the run was delivered to (inline: the assistant session; isolated: its job session). */
   sessionFile?: string | null;
   error?: string;
+  /** Isolated job start: the model its session actually got (`provider:id`), when known. */
+  model?: string;
+  /** Isolated job start: the job asked for a model that was not available, so the session got the default. */
+  modelFallback?: { requested: string; reason: string };
   /** Command job completion: the shell's exit code (absent when killed by a signal). */
   exitCode?: number;
   /** Command job completion: killed by its timeout. */

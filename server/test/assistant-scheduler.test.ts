@@ -76,7 +76,13 @@ type Listener = Parameters<SchedulerPoolPort['subscribeEvents']>[0];
 
 class FakePool implements SchedulerPoolPort {
   sessions = new Map<string, FakeSession>();
-  created: Array<{ cwd: string; forceNew?: boolean }> = [];
+  created: Array<{ cwd: string; forceNew?: boolean; model?: string; thinking?: string }> = [];
+  /** Set: the pool lists these models as available (`provider:id`); unset: it cannot tell. */
+  available?: string[];
+  /** The model a created session ends up with (default: the one asked for, else this). */
+  defaultModel = 'def:default';
+  /** Models the pool cannot create a session with (it silently falls back, as pi does). */
+  unusable = new Set<string>();
   sent: Array<{ file: string; text: string; origin?: string }> = [];
   listeners = new Set<Listener>();
   private n = 0;
@@ -86,13 +92,26 @@ class FakePool implements SchedulerPoolPort {
     this.sessions.set(file, full);
     return full;
   }
-  async createNewSession(cwd: string, _m?: string, _g?: boolean, _c?: boolean, _v?: 'private' | 'public', forceNew?: boolean) {
-    this.created.push({ cwd, forceNew });
+  async createNewSession(
+    cwd: string,
+    m?: string,
+    _g?: boolean,
+    _c?: boolean,
+    _v?: 'private' | 'public',
+    forceNew?: boolean,
+    opts?: { thinkingLevel?: string },
+  ) {
+    this.created.push({ cwd, forceNew, ...(m ? { model: m } : {}), ...(opts?.thinkingLevel ? { thinking: opts.thinkingLevel } : {}) });
     this.n += 1;
     const sessionFile = path.join(this.root, `job-${this.n}.jsonl`);
     this.add(sessionFile);
-    return { tracked: { sessionFile, sessionId: `job-${this.n}`, cwd } };
+    const model = m && !this.unusable.has(m) ? m : this.defaultModel;
+    return { tracked: { sessionFile, sessionId: `job-${this.n}`, cwd, model } };
   }
+  getAvailableModels?: SchedulerPoolPort['getAvailableModels'] = async () => {
+    if (!this.available) throw new Error('unknown');
+    return this.available.map((s) => ({ provider: s.slice(0, s.indexOf(':')), modelId: s.slice(s.indexOf(':') + 1) }));
+  };
   async sendUserMessage(file: string, text: string, _b?: 'steer' | 'followUp', _c?: boolean, origin?: string) {
     this.sent.push({ file, text, origin });
   }
@@ -345,6 +364,76 @@ describe('AssistantScheduler: isolated', () => {
     await scheduler.start();
     await scheduler.idle();
     expect(new Set(pool.sent.map((s) => s.file)).size).toBe(3);
+  });
+});
+
+describe('AssistantScheduler: an isolated job\'s model and thinking', () => {
+  const iso = (extra: Record<string, unknown> = {}) => ({ id: 'cheap', name: 'Cheap', at: 'now', mode: 'isolated', prompt: 'p', enabled: true, ...extra });
+
+  it('creates the job session with the model (id with a colon) and thinking level, and logs the model used', async () => {
+    const { scheduler, pool, folder, stateDir } = setup();
+    pool.available = ['ollama:kimi-k3.1-pro:cloud', 'def:default'];
+    writeJobs(folder, [iso({ model: 'ollama:kimi-k3.1-pro:cloud', thinking: 'low' })]);
+    await scheduler.start();
+    await scheduler.idle();
+    expect(pool.created).toEqual([{ cwd: path.join(folder, 'jobs'), forceNew: true, model: 'ollama:kimi-k3.1-pro:cloud', thinking: 'low' }]);
+    const e = runLog(stateDir)[0];
+    expect(e).toMatchObject({ jobId: 'cheap', outcome: 'fired', model: 'ollama:kimi-k3.1-pro:cloud' });
+    expect(e.modelFallback).toBeUndefined();
+  });
+
+  it('a model gone from the available list falls back to the default, still runs, and the run log says so', async () => {
+    const { scheduler, pool, folder, stateDir } = setup();
+    pool.available = ['def:default'];
+    writeJobs(folder, [iso({ model: 'gone:model' })]);
+    await scheduler.start();
+    await scheduler.idle();
+    expect(pool.created).toEqual([{ cwd: path.join(folder, 'jobs'), forceNew: true }]);
+    expect(pool.sent).toHaveLength(1);
+    expect(runLog(stateDir)[0]).toMatchObject({
+      outcome: 'fired',
+      model: 'def:default',
+      modelFallback: { requested: 'gone:model', reason: 'not among the available models' },
+    });
+    const listed = scheduler.list().jobs[0];
+    expect(listed.last?.modelFallback?.requested).toBe('gone:model');
+  });
+
+  it('a model the session could not get (listed, but the pool fell back) is recorded as a fallback too', async () => {
+    const { scheduler, pool, folder, stateDir } = setup();
+    pool.unusable.add('odd:one'); // no availability list: passed through unchecked
+    pool.getAvailableModels = undefined;
+    writeJobs(folder, [iso({ model: 'odd:one' })]);
+    await scheduler.start();
+    await scheduler.idle();
+    expect(pool.created[0].model).toBe('odd:one');
+    expect(runLog(stateDir)[0]).toMatchObject({ model: 'def:default', modelFallback: { requested: 'odd:one' } });
+  });
+
+  it('addJob refuses a model that is not available (nothing written), and accepts an available one', async () => {
+    const { scheduler, pool, folder } = setup();
+    pool.available = ['a:b:c'];
+    await scheduler.start();
+    await expect(scheduler.addJob({ name: 'x', at: 'now', mode: 'isolated', prompt: 'p', enabled: true, model: 'nope:x' })).rejects.toThrow(
+      /model "nope:x" is not available \(available: a:b:c\)/,
+    );
+    expect(fs.existsSync(path.join(folder, 'schedule.json'))).toBe(false);
+    const job = await scheduler.addJob({ name: 'x', cron: '0 8 * * *', mode: 'isolated', prompt: 'p', enabled: true, model: 'a:b:c', thinking: 'high' });
+    expect(job).toMatchObject({ model: 'a:b:c', thinking: 'high' });
+  });
+
+  it('a model or thinking on an inline or command job is an invalid entry that never fires', async () => {
+    const { scheduler, pool, controller, folder } = setup();
+    writeJobs(folder, [
+      inline('i', { model: 'a:b' }),
+      inline('j', { thinking: 'low' }),
+      { id: 'c', name: 'C', type: 'command', command: 'true', at: 'now', enabled: true, model: 'a:b' },
+    ]);
+    await scheduler.start();
+    await scheduler.idle();
+    expect(controller.sends).toEqual([]);
+    expect(pool.created).toEqual([]);
+    expect(scheduler.list().invalid.map((i) => i.id)).toEqual(['i', 'j', 'c']);
   });
 });
 

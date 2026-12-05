@@ -10,6 +10,7 @@ import {
   UserTimezone,
   effectiveTimeZone,
   planJob,
+  parseJobModel,
   validateSchedule,
   type RunEntry,
   type ValidJob,
@@ -87,6 +88,37 @@ describe('validateSchedule', () => {
       [6, 'ok'],
     ]);
     expect(v.invalid[3].errors.join(' ')).toMatch(/mode.*enabled/);
+  });
+
+  it('model / thinking: isolated prompt jobs only, "provider:id" split at the first colon, a known thinking level', () => {
+    const base = { name: 'N', at: 'now', prompt: 'x', enabled: true };
+    const v = validateSchedule(
+      JSON.stringify({
+        jobs: [
+          { ...base, id: 'ok', mode: 'isolated', model: 'ollama:kimi-k3.1-pro:cloud', thinking: 'low' },
+          { ...base, id: 'nocolon', mode: 'isolated', model: 'sonnet' },
+          { ...base, id: 'empty-id', mode: 'isolated', model: 'anthropic:' },
+          { ...base, id: 'space', mode: 'isolated', model: 'a: b' },
+          { ...base, id: 'badthink', mode: 'isolated', thinking: 'extreme' },
+          { ...base, id: 'inline-model', mode: 'inline', model: 'a:b' },
+          { ...base, id: 'inline-think', mode: 'inline', thinking: 'high' },
+          { id: 'cmd', name: 'C', type: 'command', command: 'true', at: 'now', enabled: true, model: 'a:b', thinking: 'low' },
+        ],
+      }),
+    );
+    expect(v.valid.map((x) => x.job)).toEqual([
+      { id: 'ok', name: 'N', at: 'now', mode: 'isolated', prompt: 'x', model: 'ollama:kimi-k3.1-pro:cloud', thinking: 'low', enabled: true },
+    ]);
+    const errs = Object.fromEntries(v.invalid.map((i) => [i.id, i.errors.join(' | ')]));
+    expect(errs.nocolon).toMatch(/provider:id/);
+    expect(errs['empty-id']).toMatch(/provider:id/);
+    expect(errs.space).toMatch(/provider:id/);
+    expect(errs.badthink).toMatch(/"thinking" must be one of off, minimal, low, medium, high, xhigh, max/);
+    expect(errs['inline-model']).toMatch(/isolated jobs only/);
+    expect(errs['inline-think']).toMatch(/isolated jobs only/);
+    expect(errs.cmd).toMatch(/"model" applies to isolated prompt jobs only.*"thinking" applies/);
+    expect(parseJobModel('ollama:kimi-k3.1-pro:cloud')).toEqual({ provider: 'ollama', id: 'kimi-k3.1-pro:cloud' });
+    expect(parseJobModel(':x')).toBeNull();
   });
 
   it('a missing file is empty; a wrong shape is a file error', () => {
