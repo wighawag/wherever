@@ -1,5 +1,12 @@
 # wherever-dev
 
+## 0.39.1
+
+### Patch Changes
+
+- e2ad1c9: Docs: beginner install paths for people starting from scratch. The site install guide gains a "first time on a terminal" Node.js card (fnm, a user-scoped Node version manager, over Ubuntu's too-old apt nodejs and sudo global installs) and a "on Windows? install WSL2 first" card; the README quick install (new step 0), server/README and the Windows (WSL2) guide carry the same fnm path, with the Nix route (nix run github:wighawag/wherever) noted as an alternative.
+- dc8bfb6: Moves to `@shipmates/pi` 0.9.1: `session_spawn` with a `model` (and a fork at an entry) works again from an installed package, instead of failing with "Cannot find package '@earendil-works/pi-coding-agent'".
+
 ## 0.39.0
 
 ### Minor Changes
