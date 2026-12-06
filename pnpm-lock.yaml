@@ -90,8 +90,8 @@ importers:
         version: 8.20.1
     devDependencies:
       '@shipmates/pi':
-        specifier: ^0.9.0
-        version: 0.9.0(@earendil-works/pi-coding-agent@1.4.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@5.5.0)(ws@8.20.1)(zod@4.4.3))(typebox@1.1.38)
+        specifier: ^0.9.1
+        version: 0.9.1(@earendil-works/pi-coding-agent@1.4.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@5.5.0)(ws@8.20.1)(zod@4.4.3))(typebox@1.1.38)
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.19
@@ -1400,8 +1400,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@shipmates/pi@0.9.0':
-    resolution: {integrity: sha512-oQvFdwcDOBR8kWRnS+CKJ10ysMaCKqEZfoN2JJJ07kobN4GcQSsPlh+uCB+XrWvb+XPlVP1FaDR/uml5f6G12A==}
+  '@shipmates/pi@0.9.1':
+    resolution: {integrity: sha512-ZIPM8W/z/HVjpg287/maQwnss6JBZX9BxGNUQ4S4T0DTwNU7+S2dQQflC3nI/7hevn5SYgPEFxb2Hpop8jPLfg==}
     engines: {node: '>=22.5.0'}
     peerDependencies:
       '@earendil-works/pi-coding-agent': '*'
@@ -5196,7 +5196,7 @@ snapshots:
   '@rollup/rollup-win32-x64-msvc@4.60.4':
     optional: true
 
-  '@shipmates/pi@0.9.0(@earendil-works/pi-coding-agent@1.4.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@5.5.0)(ws@8.20.1)(zod@4.4.3))(typebox@1.1.38)':
+  '@shipmates/pi@0.9.1(@earendil-works/pi-coding-agent@1.4.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@5.5.0)(ws@8.20.1)(zod@4.4.3))(typebox@1.1.38)':
     dependencies:
       '@earendil-works/pi-coding-agent': 1.4.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@5.5.0)(ws@8.20.1)(zod@4.4.3)
       shipmates: 0.7.0
