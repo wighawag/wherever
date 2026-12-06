@@ -568,8 +568,14 @@
 					class="flex flex-wrap items-center gap-3 text-base font-bold text-brand-text"
 				>
 					<span
-						class="rounded-full bg-brand-cyan/20 px-3 py-1 text-xs font-bold tracking-wide text-brand-cyan uppercase"
-						>Windows</span
+						class="flex items-center gap-1.5 rounded-full bg-brand-cyan/20 px-3 py-1 text-xs font-bold tracking-wide text-brand-cyan uppercase"
+						>Windows
+						<svg
+							class="chev h-3 w-3"
+							viewBox="0 0 20 20"
+							fill="currentColor"
+							aria-hidden="true"><path d="M7 4l6 6-6 6V4z" /></svg
+						></span
 					>
 					On Windows? Set up WSL2 first, then follow the steps below
 				</span>
@@ -612,8 +618,14 @@ wsl --list --verbose            # verify: VERSION must be 2
 					class="flex flex-wrap items-center gap-3 text-base font-bold text-brand-text"
 				>
 					<span
-						class="rounded-full bg-brand-purple/20 px-3 py-1 text-xs font-bold tracking-wide text-brand-purple uppercase"
-						>New here?</span
+						class="flex items-center gap-1.5 rounded-full bg-brand-purple/20 px-3 py-1 text-xs font-bold tracking-wide text-brand-purple uppercase"
+						>New here?
+						<svg
+							class="chev h-3 w-3"
+							viewBox="0 0 20 20"
+							fill="currentColor"
+							aria-hidden="true"><path d="M7 4l6 6-6 6V4z" /></svg
+						></span
 					>
 					First time on a terminal? Install Node.js before step 1
 				</span>
@@ -750,3 +762,20 @@ node --version                   # verify: v22.x or newer</pre>
 		</div>
 	</div>
 </footer>
+
+<style>
+	/* Replace the browser's default disclosure triangle with the chevron inside
+	   the badge pill (rotates when the details is open). */
+	details > summary {
+		list-style: none;
+	}
+	details > summary::-webkit-details-marker {
+		display: none;
+	}
+	.chev {
+		transition: transform 0.15s ease;
+	}
+	details[open] .chev {
+		transform: rotate(90deg);
+	}
+</style>
