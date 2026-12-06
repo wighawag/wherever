@@ -559,10 +559,64 @@
 			</p>
 		</div>
 		<details
-			class="mb-6 overflow-hidden rounded-2xl border border-brand-border bg-brand-surface"
+			class="mb-6 overflow-hidden rounded-2xl border-2 border-brand-cyan/30 bg-brand-surface"
 		>
-			<summary class="cursor-pointer p-6 text-sm font-semibold text-brand-text">
-				First time on a terminal? Install Node.js before step 1
+			<summary
+				class="cursor-pointer bg-gradient-to-r from-brand-cyan/15 via-brand-blue/10 to-brand-purple/15 p-6"
+			>
+				<span
+					class="flex flex-wrap items-center gap-3 text-base font-bold text-brand-text"
+				>
+					<span
+						class="rounded-full bg-brand-cyan/20 px-3 py-1 text-xs font-bold tracking-wide text-brand-cyan uppercase"
+						>Windows</span
+					>
+					On Windows? Set up WSL2 first, then follow the steps below
+				</span>
+			</summary>
+			<div class="border-t border-brand-border p-6">
+				<p class="mb-4 text-sm text-brand-text-muted">
+					Wherever runs on Linux and macOS; on Windows it runs inside
+					<b class="text-brand-text">WSL2</b>, the Linux VM built into Windows:
+					a regular Ubuntu install (the steps below, inside it), while the
+					dashboard opens in your normal Windows browser at
+					<code class="text-brand-cyan">https://localhost:31415</code>. Native
+					Windows is not supported: your agents get the Linux tooling they are
+					trained on.
+				</p>
+				<pre
+					class="overflow-x-auto rounded-xl border border-brand-border bg-brand-dark p-4 font-mono text-sm text-brand-cyan"># PowerShell, as administrator
+wsl --install -d Ubuntu-24.04
+wsl --list --verbose            # verify: VERSION must be 2
+
+# then open "Ubuntu" from the Start menu and follow the steps below inside it</pre>
+				<p class="mt-4 text-sm text-brand-text-muted">
+					Keeping it running when no terminal is open, phone access over
+					Tailscale or the LAN, and more: read the
+					<a
+						href="https://github.com/wighawag/wherever/blob/main/docs/windows.md"
+						target="_blank"
+						rel="noopener noreferrer"
+						class="text-brand-cyan hover:underline">Windows (WSL2) guide</a
+					>.
+				</p>
+			</div>
+		</details>
+		<details
+			class="mb-6 overflow-hidden rounded-2xl border-2 border-brand-purple/30 bg-brand-surface"
+		>
+			<summary
+				class="cursor-pointer bg-gradient-to-r from-brand-purple/15 via-brand-blue/10 to-brand-cyan/15 p-6"
+			>
+				<span
+					class="flex flex-wrap items-center gap-3 text-base font-bold text-brand-text"
+				>
+					<span
+						class="rounded-full bg-brand-purple/20 px-3 py-1 text-xs font-bold tracking-wide text-brand-purple uppercase"
+						>New here?</span
+					>
+					First time on a terminal? Install Node.js before step 1
+				</span>
 			</summary>
 			<div class="border-t border-brand-border p-6">
 				<p class="mb-4 text-sm text-brand-text-muted">
@@ -598,40 +652,6 @@ node --version                   # verify: v22.x or newer</pre>
 					>: wherever runs inside WSL2, where these are the Ubuntu steps. Nix
 					users can skip Node entirely with
 					<code class="text-brand-cyan">nix run github:wighawag/wherever</code>.
-				</p>
-			</div>
-		</details>
-		<details
-			class="mb-6 overflow-hidden rounded-2xl border border-brand-border bg-brand-surface"
-		>
-			<summary class="cursor-pointer p-6 text-sm font-semibold text-brand-text">
-				On Windows? Install WSL2 first, before step 1
-			</summary>
-			<div class="border-t border-brand-border p-6">
-				<p class="mb-4 text-sm text-brand-text-muted">
-					Wherever runs on Linux and macOS; on Windows it runs inside
-					<b class="text-brand-text">WSL2</b>, the Linux VM built into Windows:
-					a regular Ubuntu install (the steps above, inside it), while the
-					dashboard opens in your normal Windows browser at
-					<code class="text-brand-cyan">https://localhost:31415</code>. Native
-					Windows is not supported: your agents get the Linux tooling they are
-					trained on.
-				</p>
-				<pre
-					class="overflow-x-auto rounded-xl border border-brand-border bg-brand-dark p-4 font-mono text-sm text-brand-cyan"># PowerShell, as administrator
-wsl --install -d Ubuntu-24.04
-wsl --list --verbose            # verify: VERSION must be 2
-
-# then open "Ubuntu" from the Start menu and follow the steps above inside it</pre>
-				<p class="mt-4 text-sm text-brand-text-muted">
-					Keeping it running when no terminal is open, phone access over
-					Tailscale or the LAN, and more: read the
-					<a
-						href="https://github.com/wighawag/wherever/blob/main/docs/windows.md"
-						target="_blank"
-						rel="noopener noreferrer"
-						class="text-brand-cyan hover:underline">Windows (WSL2) guide</a
-					>.
 				</p>
 			</div>
 		</details>
