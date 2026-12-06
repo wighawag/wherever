@@ -40,9 +40,15 @@ then from PowerShell run `wsl --terminate Ubuntu-24.04` and open Ubuntu again. `
 
 ## 3. Install Node.js and wherever (inside Ubuntu)
 
-Wherever needs Node.js 22.19 or later. Ubuntu's own `nodejs` package is too old; use [nvm](https://github.com/nvm-sh/nvm) or the [NodeSource packages](https://github.com/nodesource/distributions), then:
+Wherever needs Node.js 22.19 or later. Ubuntu's own `nodejs` package is too old, and a system-wide install brings permission problems with `npm install -g`; use [fnm](https://github.com/Schniz/fnm) (or [nvm](https://github.com/nvm-sh/nvm), the [NodeSource packages](https://github.com/nodesource/distributions)), which installs Node into your home folder:
 
 ```bash
+curl -fsSL https://fnm.vercel.app/install | bash
+exec bash                        # or reopen the terminal
+fnm install --lts                # Node.js 22 or newer
+fnm default lts-latest           # default version for new terminals too
+node --version                   # verify: v22.x or newer
+
 npm install -g wherever-dev
 wherever install
 sudo loginctl enable-linger $USER

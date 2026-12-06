@@ -16,7 +16,7 @@ This package is the whole thing: the server runs the agent sessions itself and s
 
 ## Install
 
-Requires Node.js 22.19 or later.
+Requires Node.js 22.19 or later. On a fresh Ubuntu with no Node.js yet, install it with fnm first: [step 0 of the main README](../README.md#0-install-nodejs-first-skip-if-you-have-it).
 
 ```bash
 npm install -g wherever-dev

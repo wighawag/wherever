@@ -79,6 +79,23 @@ Wherever runs on **Linux** and **macOS**. On **Windows**, run it inside **WSL2**
 
 No cloning or local compiling required. Requires Node.js 22.19 or later.
 
+#### 0. Install Node.js first (skip if you have it)
+
+Starting from a fresh Ubuntu (or any Linux) with no Node.js yet? Ubuntu's own `nodejs` apt package is too old, and a system-wide install brings permission problems with `npm install -g`. Use [fnm](https://github.com/Schniz/fnm), a Node version manager that installs Node into your home folder, no sudo:
+
+```bash
+sudo apt-get update && sudo apt-get install -y unzip openssl
+curl -fsSL https://fnm.vercel.app/install | bash
+exec bash                        # or reopen the terminal
+fnm install --lts                # latest LTS Node.js (22 or newer)
+fnm default lts-latest           # default version for new terminals too
+node --version                   # verify: v22.x or newer
+```
+
+(`openssl` is what the server uses for its self-signed certificates. [nvm](https://github.com/nvm-sh/nvm) or the [NodeSource apt packages](https://github.com/nodesource/distributions) work equally well.)
+
+On macOS, `brew install fnm` first, then the same `fnm install --lts` and `fnm default lts-latest`. On **Windows**, follow the [Windows (WSL2) guide](docs/windows.md): wherever runs inside WSL2, and these are the Ubuntu steps inside it. If you use Nix, `nix run github:wighawag/wherever` provides Node and wherever together, with nothing installed globally.
+
 #### 1. Install the Server
 
 ```bash

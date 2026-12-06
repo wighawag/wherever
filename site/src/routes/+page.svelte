@@ -558,6 +558,83 @@
 				want the assistant and shipmates.
 			</p>
 		</div>
+		<details
+			class="mb-6 overflow-hidden rounded-2xl border border-brand-border bg-brand-surface"
+		>
+			<summary class="cursor-pointer p-6 text-sm font-semibold text-brand-text">
+				First time on a terminal? Install Node.js before step 1
+			</summary>
+			<div class="border-t border-brand-border p-6">
+				<p class="mb-4 text-sm text-brand-text-muted">
+					Wherever needs Node.js 22.19 or later. The Node.js that Ubuntu ships
+					is too old, and a system-wide install brings permission problems with <code
+						class="text-brand-cyan">npm install -g</code
+					>. Use
+					<a
+						href="https://github.com/Schniz/fnm"
+						target="_blank"
+						rel="noopener noreferrer"
+						class="text-brand-cyan hover:underline">fnm</a
+					>, a Node version manager that installs Node into your home folder, no
+					sudo needed:
+				</p>
+				<pre
+					class="overflow-x-auto rounded-xl border border-brand-border bg-brand-dark p-4 font-mono text-sm text-brand-cyan"># Ubuntu, fresh install
+sudo apt-get update &amp;&amp; sudo apt-get install -y unzip openssl
+curl -fsSL https://fnm.vercel.app/install | bash
+exec bash                        # or reopen the terminal
+fnm install --lts                # latest LTS Node.js (22 or newer)
+fnm default lts-latest           # default version for new terminals too
+node --version                   # verify: v22.x or newer</pre>
+				<p class="mt-4 text-sm text-brand-text-muted">
+					Already have Node.js 22.19 or later? Skip to step 1. On macOS, run
+					<code class="text-brand-cyan">brew install fnm</code> first, then the
+					same fnm commands. On Windows, follow the
+					<a
+						href="https://github.com/wighawag/wherever/blob/main/docs/windows.md"
+						target="_blank"
+						rel="noopener noreferrer"
+						class="text-brand-cyan hover:underline">Windows (WSL2) guide</a
+					>: wherever runs inside WSL2, where these are the Ubuntu steps. Nix
+					users can skip Node entirely with
+					<code class="text-brand-cyan">nix run github:wighawag/wherever</code>.
+				</p>
+			</div>
+		</details>
+		<details
+			class="mb-6 overflow-hidden rounded-2xl border border-brand-border bg-brand-surface"
+		>
+			<summary class="cursor-pointer p-6 text-sm font-semibold text-brand-text">
+				On Windows? Install WSL2 first, before step 1
+			</summary>
+			<div class="border-t border-brand-border p-6">
+				<p class="mb-4 text-sm text-brand-text-muted">
+					Wherever runs on Linux and macOS; on Windows it runs inside
+					<b class="text-brand-text">WSL2</b>, the Linux VM built into Windows:
+					a regular Ubuntu install (the steps above, inside it), while the
+					dashboard opens in your normal Windows browser at
+					<code class="text-brand-cyan">https://localhost:31415</code>. Native
+					Windows is not supported: your agents get the Linux tooling they are
+					trained on.
+				</p>
+				<pre
+					class="overflow-x-auto rounded-xl border border-brand-border bg-brand-dark p-4 font-mono text-sm text-brand-cyan"># PowerShell, as administrator
+wsl --install -d Ubuntu-24.04
+wsl --list --verbose            # verify: VERSION must be 2
+
+# then open "Ubuntu" from the Start menu and follow the steps above inside it</pre>
+				<p class="mt-4 text-sm text-brand-text-muted">
+					Keeping it running when no terminal is open, phone access over
+					Tailscale or the LAN, and more: read the
+					<a
+						href="https://github.com/wighawag/wherever/blob/main/docs/windows.md"
+						target="_blank"
+						rel="noopener noreferrer"
+						class="text-brand-cyan hover:underline">Windows (WSL2) guide</a
+					>.
+				</p>
+			</div>
+		</details>
 		<div class="space-y-6">
 			{#each installSteps as step, i}
 				<div
