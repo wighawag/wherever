@@ -15,6 +15,7 @@ import {
 	type LiveState,
 } from './live-sessions';
 import {
+	nowItems,
 	presenceByFile,
 	type ShipmatesPresence,
 	type ShipmatesState,
@@ -118,7 +119,15 @@ export function anyoneWaitsForYou(
 ): AnyoneWaitsForYou {
 	if (!shipmates.available) return {inbox: 0, sessions: 0, waiting: false};
 	const byFile = presenceByFile(shipmates.presence);
-	const asking = openQuestionsBySession(shipmates.inbox);
+	// Items filed under Later count for nothing, and neither does a session
+	// whose every open question is filed there: the human put it aside.
+	const now = nowItems(shipmates.inbox);
+	const asking = openQuestionsBySession(now);
+	const laterOnly = new Set(
+		shipmates.inbox
+			.filter((i) => i.later && !asking.has(i.sessionFile))
+			.map((i) => i.sessionFile),
+	);
 	let sessions = 0;
 	const seen = new Set<string>();
 	for (const s of listed) {
@@ -127,10 +136,11 @@ export function anyoneWaitsForYou(
 		const p = byFile.get(s.path);
 		if (
 			p?.state === 'waiting-for-human' &&
+			!laterOnly.has(s.path) &&
 			!isWaitingDismissed(s, p, !!shipmates.inboxError || asking.has(s.path))
 		)
 			sessions++;
 	}
-	const inbox = shipmates.inbox.length;
+	const inbox = now.length;
 	return {inbox, sessions, waiting: inbox > 0 || sessions > 0};
 }

@@ -198,6 +198,32 @@ describe('anyoneWaitsForYou', () => {
 		});
 	});
 
+	it('counts nothing filed under Later, nor a session whose every question is there', () => {
+		const waiting = [presence({state: 'waiting-for-human'})];
+		expect(
+			anyoneWaitsForYou(
+				state({
+					inbox: [item({sessionFile: '/s/a.jsonl', later: true})],
+					presence: waiting,
+				}),
+				listed,
+			),
+		).toEqual({inbox: 0, sessions: 0, waiting: false});
+		// One question still in Now: the session counts again.
+		expect(
+			anyoneWaitsForYou(
+				state({
+					inbox: [
+						item({sessionFile: '/s/a.jsonl', later: true}),
+						item({id: 'h_2', sessionFile: '/s/a.jsonl'}),
+					],
+					presence: waiting,
+				}),
+				listed,
+			),
+		).toEqual({inbox: 1, sessions: 1, waiting: true});
+	});
+
 	it('is true for a listed session waiting for the human alone', () => {
 		expect(
 			anyoneWaitsForYou(

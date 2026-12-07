@@ -54,7 +54,8 @@ export interface SessionInfo {
 	// "Your turn": a run the human started on the web finished and they have not
 	// replied, dismissed (dismissYourTurn), closed or deleted it since
 	// (core/your-turn.ts, server/src/session-your-turn.ts). Server-side.
-	yourTurn?: {at: number; preview: string};
+	// `later`: filed under Needs you's Later tab (setYourTurnLater).
+	yourTurn?: {at: number; preview: string; later?: true};
 	// When the human last dismissed its "waiting for you" row in the Active strip
 	// (dismissWaiting; view only, server/src/session-waiting-dismissed.ts).
 	waitingDismissedAt?: number;
@@ -344,6 +345,60 @@ export async function dismissYourTurn(sessionFile: string): Promise<void> {
 			}));
 		}
 		console.error('Failed to dismiss your turn:', err);
+		throw err;
+	}
+}
+
+/**
+ * File a session's "your turn" under Needs you's Later tab, or back to Now
+ * (POST /sessions/your-turn with `later`). Optimistic: the flag moves at once
+ * and moves back if the server refuses.
+ */
+export async function setYourTurnLater(
+	sessionFile: string,
+	later: boolean,
+): Promise<void> {
+	const patch = (to: boolean) => {
+		for (const store of [sessionFolders, readOnlySessionFolders]) {
+			store.update((s) => ({
+				...s,
+				folders: s.folders.map((f) =>
+					f.sessions.some((x) => x.path === sessionFile && x.yourTurn)
+						? {
+								...f,
+								sessions: f.sessions.map((x) => {
+									if (x.path !== sessionFile || !x.yourTurn) return x;
+									const {later: _drop, ...mark} = x.yourTurn;
+									return {
+										...x,
+										yourTurn: to ? {...mark, later: true as const} : mark,
+									};
+								}),
+							}
+						: f,
+				),
+			}));
+		}
+	};
+	patch(later);
+	try {
+		const baseUrl = getBaseUrl();
+		const token = getToken();
+		const url = `${baseUrl}/sessions/your-turn${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+		const res = await fetch(url, {
+			method: 'POST',
+			headers: {'Content-Type': 'application/json'},
+			body: JSON.stringify({sessionFile, later}),
+		});
+		if (!res.ok) {
+			const errData = await res.json().catch(() => ({}));
+			throw new Error(
+				errData.error || `Later failed with status ${res.status}`,
+			);
+		}
+	} catch (err) {
+		patch(!later);
+		console.error('Failed to move your turn:', err);
 		throw err;
 	}
 }

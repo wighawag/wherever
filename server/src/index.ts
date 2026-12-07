@@ -30,7 +30,7 @@ import { resolveTelegramToken, takeTelegramTokenEnv, type TelegramTokenEnv } fro
 import { DEFAULT_GRACE_MS } from './assistant-schedule.js';
 import { createCliRequestRouter, assistantInfoChangedFrame, type AssistantInfo, type CliRequestRouter } from './cli-requests.js';
 import { readStarredSet, setSessionStarred, validateStarInput, forgetStar } from './session-stars.js';
-import { YourTurnStore, YourTurnTracker } from './session-your-turn.js';
+import { YourTurnStore, YourTurnTracker, viewOf as yourTurnView } from './session-your-turn.js';
 import { WaitingDismissedStore } from './session-waiting-dismissed.js';
 import { AdoptedStore, assistantJobsDir, isAgentStarted } from './session-started-by.js';
 import { humanInputChannel } from './shipmates-human-input.js';
@@ -2227,7 +2227,7 @@ async function main(): Promise<void> {
       // (session-started-by.ts: `startedBy: 'agent'` until the human adopts it).
       // And when the human last dismissed its "waiting for you" row
       // (session-waiting-dismissed.ts: `waitingDismissedAt`).
-      const marks = new Map(yourTurnStore.list().map((e) => [e.sessionFile, { at: e.at, preview: e.preview }]));
+      const marks = new Map(yourTurnStore.list().map((e) => [e.sessionFile, yourTurnView(e)]));
       const dismissals = new Map(waitingDismissedStore.list().map((e) => [e.sessionFile, e.at]));
       for (const f of folders) {
         // One canonical-path check per folder, not per session.
@@ -2253,7 +2253,9 @@ async function main(): Promise<void> {
 
     // --- "Your turn": dismiss (the ✕ in Needs you) ---------------------------
     // `/sessions` reports `yourTurn: {at, preview}` on a session whose web-started
-    // run finished (session-your-turn.ts); this clears it. Idempotent.
+    // run finished (session-your-turn.ts); this clears it. Idempotent. With
+    // `later: true|false` it files the mark under Needs you's Later tab (or
+    // back to Now) instead of clearing it.
     if (pathname === '/sessions/your-turn' && req.method === 'POST') {
       let parsed: any;
       try {
@@ -2271,7 +2273,9 @@ async function main(): Promise<void> {
         sendJSON(res, 400, { error: 'Invalid session file: not a session in the sessions directory' });
         return;
       }
-      if (yourTurnStore.clear([resolved])) broadcastSessionsUpdated();
+      if (typeof parsed.later === 'boolean') {
+        if (yourTurnStore.setLater(resolved, parsed.later)) broadcastSessionsUpdated();
+      } else if (yourTurnStore.clear([resolved])) broadcastSessionsUpdated();
       sendJSON(res, 200, { ok: true });
       return;
     }
@@ -4351,6 +4355,22 @@ async function handleWSMessage(
           : { ok: false as const, error: 'shipmates is not available on this server' };
       sendWS(client.ws, r.ok ? { type: 'shipmates_undo_result', batch: msg.batch, ok: true } : { type: 'shipmates_undo_result', batch: msg.batch, ok: false, error: r.error });
       if (r.ok) onSessionsUpdated();
+      return;
+    }
+
+    case 'shipmates_later': {
+      // File an inbox item under Needs you's Later tab, or back to Now (a view
+      // flag, ShipmatesService.setLater). Never from a CLI bridge connection.
+      const r = client.isCliBridge
+        ? { ok: false as const, error: 'a CLI bridge cannot change the inbox' }
+        : shipmates
+          ? shipmates.setLater(msg.itemId, msg.later === true)
+          : { ok: false as const, error: 'shipmates is not available on this server' };
+      if (!r.ok) {
+        console.warn(`[wherever] shipmates: could not move ${msg.itemId} (later: ${msg.later}): ${r.error}`);
+        // Settle the asker's optimistic move: the current snapshot, unchanged.
+        if (shipmates) sendWS(client.ws, { type: 'shipmates_update', ...shipmates.snapshot() });
+      }
       return;
     }
 

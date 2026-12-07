@@ -51,6 +51,7 @@ import {
 	searchCreateRemoteStore,
 	applyAssistantPointer,
 	applyShipmatesUpdate,
+	shipmatesStore,
 } from './session-store';
 
 export type {ChatMessage, WhereverState};
@@ -813,6 +814,26 @@ export function undoShipmatesDelete(
 			pendingShipmatesUndos.delete(batch);
 		}
 	});
+}
+
+/**
+ * File a shipmates item under Needs you's Later tab (`later: true`), or back
+ * to Now. A view flag on the server (ShipmatesService.setLater); optimistic
+ * here; a refused move is settled by the snapshot the server sends back.
+ */
+export function setShipmatesItemLater(itemId: string, later: boolean): boolean {
+	const sent = client.send({type: 'shipmates_later', itemId, later});
+	if (sent) {
+		shipmatesStore.update((s) => ({
+			...s,
+			inbox: s.inbox.map((i) => {
+				if (i.id !== itemId) return i;
+				const {later: _drop, ...rest} = i;
+				return later ? {...rest, later: true as const} : rest;
+			}),
+		}));
+	}
+	return sent;
 }
 
 /** Answers to shipmates items in flight, by request id, settled by `shipmates_answer_result`. */

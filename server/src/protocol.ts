@@ -157,6 +157,9 @@ export type ClientMessage =
   // asker (echoing `requestId`, so two answers in flight are told apart);
   // refused from a CLI bridge connection.
   | { type: 'shipmates_answer'; itemId: string; text: string; requestId?: string }
+  // Client -> server: file an inbox item under Needs you's Later tab (`later:
+  // true`) or back to Now. A view flag; the change comes back as `shipmates_update`.
+  | { type: 'shipmates_later'; itemId: string; later: boolean }
   // Client -> server: undo a delete that cascaded through shipmates ownership
   // (`/session/delete` answered `cascade.batch`), within its 7-day window.
   // Answered by `shipmates_undo_result`; refused from a CLI bridge connection.

@@ -23,6 +23,13 @@ export interface ShipmatesInboxItem {
 	sessionId: string | null;
 	from: string;
 	onBehalfOf: number;
+	/** Filed under Needs you's Later tab: still open, out of the Now list and every count. */
+	later?: true;
+}
+
+/** The items Needs you's Now tab lists and every count reads: those not filed under Later. */
+export function nowItems(inbox: ShipmatesInboxItem[]): ShipmatesInboxItem[] {
+	return inbox.filter((i) => !i.later);
 }
 
 export interface ShipmatesPresence {
@@ -172,8 +179,9 @@ export function presenceLine(p: ShipmatesPresence | undefined): string {
 export function inboxBadge(
 	inbox: ShipmatesInboxItem[],
 ): {count: number; blocking: boolean} | null {
-	if (!inbox.length) return null;
-	return {count: inbox.length, blocking: inbox.some((i) => i.blocking)};
+	const now = nowItems(inbox);
+	if (!now.length) return null;
+	return {count: now.length, blocking: now.some((i) => i.blocking)};
 }
 
 /**
@@ -183,7 +191,7 @@ export function inboxBadge(
  * is not looking; see CONTEXT.md).
  */
 export function inboxCount(state: ShipmatesState): number {
-	return state.available ? state.inbox.length : 0;
+	return state.available ? nowItems(state.inbox).length : 0;
 }
 
 /** `title` prefixed with "(N) " while N items wait; idempotent, so a prefixed title is re-counted, not doubled. */

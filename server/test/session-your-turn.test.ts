@@ -219,6 +219,19 @@ describe('YourTurnTracker', () => {
     expect(p.length).toBeLessThanOrEqual(280);
   });
 
+  it('setLater files the mark under Later (persisted); a new mark brings it back to Now', () => {
+    run('none');
+    expect(store.setLater('/tmp/sessions/none.jsonl', true)).toBe(false);
+    expect(store.setLater(F, true)).toBe(true);
+    expect(store.setLater(F, true)).toBe(false);
+    expect(new YourTurnStore().get(F)).toEqual({ at: 42, preview: 'Shall I release?', later: true });
+    expect(store.setLater(F, false)).toBe(true);
+    expect(store.get(F)).toEqual({ at: 42, preview: 'Shall I release?' });
+    store.setLater(F, true);
+    tracker.markNotified(F, 'Results are in.');
+    expect(store.get(F)?.later).toBeUndefined();
+  });
+
   it('forget drops the mark', () => {
     run('none');
     tracker.forget(F);

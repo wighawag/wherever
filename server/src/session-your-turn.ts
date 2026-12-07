@@ -64,6 +64,10 @@
 //   a blocking one), by the ✕ in Needs
 //   you (`POST /sessions/your-turn`), by closing the session, and by
 //   deleting it. Opening the session does not clear it, on purpose.
+// - "Later" (`setLater`, the 🕑 in Needs you): the human keeps the mark but
+//   files it under Needs you's Later tab, out of the Now list and its counts.
+//   A new mark (another finished run, another notification) brings it back
+//   to Now: something new happened there.
 //
 // Server-side (like stars) so a mark seen on the phone is the same on the
 // laptop; reported per session by `/sessions` as `yourTurn: {at, preview}`.
@@ -91,12 +95,20 @@ export interface YourTurnEntry {
   at: number;
   /** The end of the run's last assistant text (may be empty). */
   preview: string;
+  /** Filed under Needs you's Later tab (header). */
+  later?: boolean;
 }
 
 /** What `/sessions` reports on a marked session. */
 export interface YourTurnView {
   at: number;
   preview: string;
+  later?: true;
+}
+
+/** What `/sessions` reports for an entry. */
+export function viewOf(e: YourTurnEntry): YourTurnView {
+  return { at: e.at, preview: e.preview, ...(e.later ? { later: true as const } : {}) };
 }
 
 export function getYourTurnPath(): string {
@@ -122,6 +134,7 @@ export function parseYourTurn(raw: string): YourTurnEntry[] | null {
       sessionFile: normalizeSessionFile(item.sessionFile),
       at: typeof item.at === 'number' ? item.at : 0,
       preview: typeof item.preview === 'string' ? item.preview : '',
+      ...(item.later === true ? { later: true } : {}),
     });
   }
   return out;
@@ -217,7 +230,7 @@ export class YourTurnStore {
 
   get(sessionFile: string): YourTurnView | undefined {
     const e = this.map().get(normalizeSessionFile(sessionFile));
-    return e ? { at: e.at, preview: e.preview } : undefined;
+    return e ? viewOf(e) : undefined;
   }
 
   list(): YourTurnEntry[] {
@@ -236,6 +249,16 @@ export class YourTurnStore {
       map.delete(oldest.sessionFile);
     }
     this.write();
+  }
+
+  /** File a marked session under Later, or back to Now; true when it changed. */
+  setLater(sessionFile: string, later: boolean): boolean {
+    const e = this.map().get(normalizeSessionFile(sessionFile));
+    if (!e || !!e.later === later) return false;
+    if (later) e.later = true;
+    else delete e.later;
+    this.write();
+    return true;
   }
 
   /** Clear the given sessions; true when any was marked. */

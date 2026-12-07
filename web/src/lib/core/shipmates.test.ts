@@ -178,6 +178,18 @@ describe('shipmates on the web', () => {
 			blocking: true,
 		});
 		expect(inboxBadge([item()])).toEqual({count: 1, blocking: false});
+		// Filed under Later: not counted, and its blocking does not colour the badge.
+		expect(inboxBadge([item({later: true, blocking: true})])).toBeNull();
+		expect(
+			inboxBadge([item(), item({id: 'h_2', later: true, blocking: true})]),
+		).toEqual({count: 1, blocking: false});
+		expect(
+			inboxCount({
+				...emptyShipmatesState,
+				available: true,
+				inbox: [item(), item({id: 'h_2', later: true})],
+			}),
+		).toBe(1);
 	});
 });
 

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { openShipmates, type Shipmates } from 'shipmates';
 import {
+  SHIPMATES_LATER_FILE,
   SHIPMATES_NOTIFIED_FILE,
   ShipmatesService,
   shipmatesNotification,
@@ -222,6 +223,39 @@ describe('ShipmatesService', () => {
     expect(delivered[0]).toMatchObject({ origin: 'human', text: 'yes, delete it', relay: { channel: 'web', itemId: item.id } });
     expect(svc.answer(item.id, 'again', 'web')).toMatchObject({ ok: false });
     expect(answered).toHaveLength(1);
+  });
+
+  it('setLater files an open item under Later (persisted, a view flag), back to Now, and forgets closed items', async () => {
+    const d = dirs();
+    const k = db(d);
+    const file = SESSION(d.root);
+    k.register({ sessionFile: file, cwd: '/home/u/lane' });
+    const a = k.humanAsk({ from: file, question: 'Rename the repo?' });
+    const b = k.humanAsk({ from: file, question: 'Bump the major?' });
+    const first = service(d);
+    first.svc.start();
+    await first.svc.ready();
+    expect(first.svc.setLater('h_nope', true)).toMatchObject({ ok: false });
+    expect(first.svc.setLater(a.id, true)).toEqual({ ok: true });
+    expect(first.svc.setLater(b.id, true)).toEqual({ ok: true });
+    const later = (svc: ShipmatesService) => svc.snapshot().inbox.filter((i) => i.later).map((i) => i.id).sort();
+    expect(later(first.svc)).toEqual([a.id, b.id].sort());
+    // Still open for shipmates: the asking session is told nothing.
+    expect(k.item(a.id)).toMatchObject({ state: 'open' });
+    expect(first.svc.setLater(b.id, false)).toEqual({ ok: true });
+    expect(later(first.svc)).toEqual([a.id]);
+    first.svc.stop();
+    // Persisted across a restart.
+    const second = service(d);
+    second.svc.start();
+    await second.svc.ready();
+    expect(later(second.svc)).toEqual([a.id]);
+    // Answered: gone from the inbox, and dropped from the record on the next save.
+    expect(second.svc.answer(a.id, 'yes', 'web')).toEqual({ ok: true });
+    expect(second.svc.setLater(b.id, true)).toEqual({ ok: true });
+    const rec = JSON.parse(fs.readFileSync(path.join(d.stateDir, SHIPMATES_LATER_FILE), 'utf8'));
+    expect(Object.keys(rec.items)).toEqual([b.id]);
+    second.svc.stop();
   });
 
   it('pushes EVERY open item once, across restarts, and a reply to its message answers it', async () => {

@@ -19,6 +19,12 @@ export interface YourTurnMark {
 	at: number;
 	/** The end of the run's last reply (may be empty). */
 	preview: string;
+	/**
+	 * Filed under Needs you's Later tab: still marked, out of the Now list and
+	 * the counts. A new mark (another finished run, another notification)
+	 * brings it back to Now.
+	 */
+	later?: true;
 }
 
 /** The fields of a listed session (`SessionInfo`) these helpers read. */
@@ -37,6 +43,7 @@ export interface YourTurnRow<S extends YourTurnSessionLike> {
 	label: string;
 	at: number;
 	preview: string;
+	later: boolean;
 }
 
 /**
@@ -60,6 +67,7 @@ export function yourTurnRows<S extends YourTurnSessionLike>(
 				label: sessionListLabel(s),
 				at: s.yourTurn.at,
 				preview: s.yourTurn.preview,
+				later: s.yourTurn.later === true,
 			});
 		}
 	}

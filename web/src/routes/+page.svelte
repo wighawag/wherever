@@ -636,11 +636,19 @@
 	// or that an assistant notification points at.
 	// Quieter than waiting-for-you: a yellow dot and badge, only when nothing
 	// amber is showing. It needs no shipmates, so Needs you shows for it too.
-	let yourTurnCount = $derived(
+	// Rows filed under Needs you's Later tab do not count; they still keep the
+	// panel available (`yourTurnAll`), as starred sessions do (its Starred tab).
+	let yourTurnAll = $derived(
 		yourTurnRows([
 			...$sessionFolders.folders,
 			...$readOnlySessionFolders.folders,
-		]).length,
+		]),
+	);
+	let yourTurnCount = $derived(yourTurnAll.filter((r) => !r.later).length);
+	let anyStarred = $derived(
+		[...$sessionFolders.folders, ...$readOnlySessionFolders.folders].some((f) =>
+			f.sessions.some((x) => x.starred && !x.closed),
+		),
 	);
 	// The 👤 Mine and 🤖 Agents tabs' badges (core/started-by.ts): how many of
 	// that audience's sessions are running or waiting on another session.
@@ -655,7 +663,7 @@
 	const activeText = (n: number) =>
 		n > 0 ? `${n} active (running or waiting on a session)` : 'none active';
 	let needsYouAvailable = $derived(
-		$shipmatesStore.available || yourTurnCount > 0,
+		$shipmatesStore.available || yourTurnAll.length > 0 || anyStarred,
 	);
 	let needsYouTitle = $derived.by(() => {
 		const parts = [

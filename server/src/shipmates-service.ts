@@ -42,6 +42,12 @@ export interface ShipmatesInboxItemView {
   from: string;
   /** How many children's questions this item merges (an orchestrator's, `onBehalfOf`). */
   onBehalfOf: number;
+  /**
+   * The human filed it under Needs you's Later tab (`setLater`): still open,
+   * just out of the Now list and its counts. A wherever view flag, not
+   * shipmates state: the asking session sees nothing. Present only then.
+   */
+  later?: true;
 }
 
 /** One live session's presence, as the session list shows it. */
@@ -120,6 +126,8 @@ export interface ShipmatesNotifyOutcome {
 export type ShipmatesAnswerResult = { ok: true } | { ok: false; error: string };
 
 export const SHIPMATES_NOTIFIED_FILE = 'shipmates-notified.json';
+/** The items filed under Later (`setLater`), by id, with when. */
+export const SHIPMATES_LATER_FILE = 'shipmates-later.json';
 export const SHIPMATES_DISABLED_ERROR = 'shipmates is not available on this server (no shipmates database yet, or `shipmates.enabled` is false)';
 const NOTIFIED_RETENTION_MS = 30 * 86_400_000; // shipmates prunes finished items after 30 days (D11)
 /** On the first start with D39, a non-blocking item older than this is not pushed (`skipStaleNonBlocking`). */
@@ -316,6 +324,8 @@ export class ShipmatesService {
   private notifier: ((n: ShipmatesNotification) => Promise<ShipmatesNotifyOutcome>) | null = null;
   private closer: ((refs: string[], note: string) => Promise<boolean>) | null = null;
   private notified = new Map<string, NotifiedRecord>();
+  /** Items the human filed under Later: id -> when (persisted, `SHIPMATES_LATER_FILE`). */
+  private later = new Map<string, number>();
   /** Items finished at or after this (shipmates' clock) are still to be looked at (persisted). */
   private closeCursor: number | null = null;
   private closing = new Set<string>();
@@ -383,6 +393,7 @@ export class ShipmatesService {
       this.loadNotified();
       this.skipStaleNonBlocking();
       this.loadArchives();
+      this.loadLater();
       this.log.log(`[wherever] shipmates: inbox and presence from ${this.dbPath}`);
       this.watcher = mod.watchChanges(this.shipmates, () => this.onChange(), { intervalMs: this.opts.pollMs ?? 1000 });
       this.refreshTimer = setInterval(() => {
@@ -457,7 +468,10 @@ export class ShipmatesService {
     try {
       const live = k.list();
       const bySession = new Map(live.map((p) => [p.sessionFile, p]));
-      const inbox = k.inbox().map((item) => inboxItemView(item, bySession.get(item.session) ?? k.presence(item.session)));
+      const inbox = k.inbox().map((item) => {
+        const view = inboxItemView(item, bySession.get(item.session) ?? k.presence(item.session));
+        return this.later.has(item.id) ? { ...view, later: true as const } : view;
+      });
       const presence = live.map((p) => presenceView(p, waitingOnSessionOf(k, p)));
       presence.push(...this.unloadedWaiting(k, bySession));
       return { available: true, inbox, presence, archives: this.archiveViews() };
@@ -488,6 +502,55 @@ export class ShipmatesService {
     this.humanAnswered(asker);
     this.onChange();
     return { ok: true };
+  }
+
+  /**
+   * File an open item under Needs you's Later tab, or back to Now. A view flag
+   * (wherever's, not shipmates'): the item stays open and the asking session
+   * is told nothing. Ids of items no longer open are dropped as it saves.
+   */
+  setLater(itemId: string, later: boolean): ShipmatesAnswerResult {
+    const k = this.shipmates;
+    if (!k) return { ok: false, error: SHIPMATES_DISABLED_ERROR };
+    if (typeof itemId !== 'string' || !itemId) return { ok: false, error: 'no item id' };
+    let open: Set<string>;
+    try {
+      open = new Set(k.inbox().map((i) => i.id));
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+    if (later && !open.has(itemId)) return { ok: false, error: 'That question is no longer in the inbox.' };
+    if (later) this.later.set(itemId, this.now());
+    else this.later.delete(itemId);
+    for (const id of this.later.keys()) if (!open.has(id)) this.later.delete(id);
+    this.saveLater();
+    this.onChange();
+    return { ok: true };
+  }
+
+  private laterPath(): string {
+    return path.join(this.opts.whereverStateDir, SHIPMATES_LATER_FILE);
+  }
+
+  private loadLater(): void {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.laterPath(), 'utf8')) as { items?: Record<string, unknown> };
+      for (const [id, at] of Object.entries(raw.items ?? {})) if (typeof at === 'number') this.later.set(id, at);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') this.log.warn(`[wherever] shipmates: ignoring an unreadable ${SHIPMATES_LATER_FILE}: ${(err as Error).message}`);
+    }
+  }
+
+  private saveLater(): void {
+    const file = this.laterPath();
+    const tmp = `${file}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(tmp, JSON.stringify({ items: Object.fromEntries(this.later) }, null, 2) + '\n', { mode: 0o600 });
+      fs.renameSync(tmp, file);
+    } catch (err) {
+      this.log.warn(`[wherever] shipmates: could not record the items filed for later: ${(err as Error).message}`);
+    }
   }
 
   private humanAnswered(asker: string | undefined): void {

@@ -39,7 +39,16 @@
 
 	const uid = $props.id();
 
-	let pos = $derived(readerPosition($shipmatesStore.inbox, $readerItemId));
+	// ‹ n of N › steps through the open question's own Needs you tab: Now's
+	// questions, or Later's.
+	let pos = $derived.by(() => {
+		const open = $shipmatesStore.inbox.find((i) => i.id === $readerItemId);
+		const later = !!open?.later;
+		return readerPosition(
+			$shipmatesStore.inbox.filter((i) => !!i.later === later),
+			$readerItemId,
+		);
+	});
 	let item = $derived(pos.item);
 	let html = $derived(item ? renderMarkdown(item.question) : '');
 
