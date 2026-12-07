@@ -31,3 +31,14 @@ Do not run `git add` or stage files, and never create a commit yourself unless t
 ## 4. Never Revert or Perform Destructive Operations Without Asking
 - If the user asks to "revert to the last working state", clarify which specific visual or logical state they want to restore.
 - Never discard or stash code changes, and never do broad git reverts unless explicitly asked or confirmed by the user. Always err on the side of preserving progress.
+
+## 5. Shipping
+
+What "ship it" means here (the global rule in the user's AGENTS.md says when to cascade):
+
+- Release: add a changeset (mapping rules in section 1), push to `main`, then merge the "Version Packages" PR.
+- Consumers:
+  - `../my-boxes` pins the wherever source in `flake.nix` (input pinned to the `wherever-dev@<version>` tag, with a dated comment saying what changed) and carries its `pnpmDepsHash`. Bump it on every release that changes `wherever-dev` (server or web).
+  - `nixos-modules` packages `@wherever-dev/pi` for terminal sessions (`pkgs/wherever-dev-pi.nix`). Bump it only when `@wherever-dev/pi` (`extension/`) got a new version; otherwise note in the my-boxes comment that nixos-modules is unchanged.
+  - When the release also moved `@shipmates/pi`, the `nixos-modules` bump for `shipmates-pi` goes into the same my-boxes commit (see shipmates' Shipping section).
+- Deploy: the user runs `nix run .#converge -- telemaque` from `../my-boxes`. Never run it yourself: it restarts wherever and every session in it, yours included. End by giving the user that command.
