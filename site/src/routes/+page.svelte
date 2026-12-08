@@ -148,7 +148,7 @@
 		{
 			title: 'Connect a Model Provider',
 			description:
-				'Sign in to a subscription you already pay for (Claude, ChatGPT, Copilot, ...) or paste an API key, from the dashboard (Settings, Model providers) or from a terminal. It is pi\'s own configuration, so providers you already set up in pi just work.',
+				"Sign in to a subscription you already pay for (Claude, ChatGPT, Copilot, ...) or paste an API key, from the dashboard (Settings, Model providers) or from a terminal. It is pi's own configuration, so providers you already set up in pi just work.",
 			code: 'wherever login     # pick a provider, sign in or paste a key\nwherever model     # pick the default model',
 		},
 		{
