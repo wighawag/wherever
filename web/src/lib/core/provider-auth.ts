@@ -20,6 +20,16 @@ export interface ProviderAuthInfo {
 	source?: string;
 	stored: boolean;
 	methods: ProviderLoginMethod[];
+	/** A compatible endpoint added in models.json: editable and removable here. */
+	endpoint?: {
+		baseUrl?: string;
+		api?: string;
+		models: string[];
+		keyless?: boolean;
+		images?: boolean;
+		reasoning?: boolean;
+		contextWindow?: number;
+	};
 }
 
 export interface ProvidersResponse {
@@ -186,6 +196,137 @@ export async function setDefaultModel(
 	modelId: string,
 ): Promise<void> {
 	await call(deps, '/models/default', {provider, modelId});
+}
+
+// --- compatible endpoints (custom providers in models.json) ----------------
+
+export const ENDPOINT_APIS = [
+	{
+		id: 'openai-completions',
+		label: 'OpenAI chat completions (/chat/completions)',
+	},
+	{id: 'openai-responses', label: 'OpenAI responses (/responses)'},
+	{id: 'anthropic-messages', label: 'Anthropic messages (/v1/messages)'},
+] as const;
+export type EndpointApi = (typeof ENDPOINT_APIS)[number]['id'];
+
+export interface EndpointForm {
+	id: string;
+	name: string;
+	baseUrl: string;
+	api: EndpointApi;
+	apiKey: string;
+	noKey: boolean;
+	modelsText: string;
+	images: boolean;
+	reasoning: boolean;
+	contextWindow: string;
+}
+
+export function emptyEndpointForm(): EndpointForm {
+	return {
+		id: '',
+		name: '',
+		baseUrl: '',
+		api: 'openai-completions',
+		apiKey: '',
+		noKey: false,
+		modelsText: '',
+		images: false,
+		reasoning: false,
+		contextWindow: '',
+	};
+}
+
+/** Prefill the form to edit an existing endpoint (its key is never sent back: leave blank to keep it). */
+export function endpointFormFor(p: ProviderAuthInfo): EndpointForm {
+	const api = ENDPOINT_APIS.some((a) => a.id === p.endpoint?.api)
+		? (p.endpoint!.api as EndpointApi)
+		: 'openai-completions';
+	return {
+		...emptyEndpointForm(),
+		id: p.id,
+		name: p.name === p.id ? '' : p.name,
+		baseUrl: p.endpoint?.baseUrl ?? '',
+		api,
+		noKey: p.endpoint?.keyless === true,
+		images: p.endpoint?.images === true,
+		reasoning: p.endpoint?.reasoning === true,
+		contextWindow: p.endpoint?.contextWindow
+			? String(p.endpoint.contextWindow)
+			: '',
+		modelsText: (p.endpoint?.models ?? []).join('\n'),
+	};
+}
+
+/** A provider id from a name or URL: "AIReiter" -> "aireiter". */
+export function endpointIdFrom(name: string, baseUrl: string): string {
+	let src = name.trim();
+	if (!src) {
+		try {
+			src = new URL(baseUrl).hostname.replace(/^(www|api)\./, '').split('.')[0];
+		} catch {
+			src = '';
+		}
+	}
+	return src
+		.toLowerCase()
+		.replace(/[^a-z0-9._-]+/g, '-')
+		.replace(/^[^a-z0-9]+|-+$/g, '')
+		.slice(0, 64);
+}
+
+/** Model ids from free text: one per line, or separated by commas or spaces. */
+export function parseModelIds(text: string): string[] {
+	return [
+		...new Set(
+			text
+				.split(/[\s,]+/)
+				.map((s) => s.trim())
+				.filter(Boolean),
+		),
+	];
+}
+
+export async function probeEndpoint(
+	deps: ProviderAuthDeps,
+	form: Pick<EndpointForm, 'id' | 'baseUrl' | 'api' | 'apiKey'>,
+): Promise<string[]> {
+	return (
+		await call<{models: string[]}>(deps, '/models/endpoints/probe', {
+			baseUrl: form.baseUrl.trim(),
+			api: form.api,
+			apiKey: form.apiKey.trim(),
+			id: form.id.trim(),
+		})
+	).models;
+}
+
+export async function saveEndpoint(
+	deps: ProviderAuthDeps,
+	form: EndpointForm,
+	replace: boolean,
+): Promise<void> {
+	await call(deps, '/models/endpoints', {
+		id: form.id.trim(),
+		name: form.name.trim() || undefined,
+		baseUrl: form.baseUrl.trim(),
+		api: form.api,
+		apiKey: form.noKey ? '' : form.apiKey.trim(),
+		noKey: form.noKey,
+		models: parseModelIds(form.modelsText),
+		images: form.images,
+		reasoning: form.reasoning,
+		contextWindow: form.contextWindow.trim() || undefined,
+		replace,
+	});
+}
+
+export async function removeEndpoint(
+	deps: ProviderAuthDeps,
+	id: string,
+): Promise<void> {
+	await call(deps, '/models/endpoints/remove', {id});
 }
 
 // --- pure helpers -----------------------------------------------------------

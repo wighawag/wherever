@@ -117,6 +117,8 @@ Sessions need a model, and a model needs a provider you can use: a subscription 
   wherever logout anthropic   # remove a stored credential
   ```
 
+**A gateway, a proxy or a local server** that speaks the OpenAI or Anthropic API (AIReiter, LiteLLM, Ollama, LM Studio, vLLM, ...): in Settings, **Model providers**, choose **+ Add a compatible endpoint**. Give it a name, the base URL, the API it speaks and your key, then pick its models (**Fetch from the endpoint** lists them when the endpoint can). It becomes a custom provider in pi's `models.json`; the key goes to `auth.json`, never into `models.json`. Edit and Remove are next to it in the list.
+
 A sign-in started from a phone or another computer works too. When the provider offers a device code or a copy-code login (labelled "headless"), use it. With a browser login, the provider's page ends on a `http://localhost/...` address that does not load: that is expected, so copy that address and paste it into the box shown with the sign-in.
 
 Either way, nothing is wherever-specific: wherever reads [pi](https://pi.dev)'s own configuration in `~/.pi/agent/`, exactly as a terminal pi does. Credentials go in `auth.json`, the default model in `settings.json` (`defaultProvider`/`defaultModel`), and custom providers and local models in `models.json`. If you already use pi, the providers you set up there are already available here, and a terminal pi's `/login` and `/model` do the same job. Changes reach a running server by themselves, with no restart. See pi's [provider guide](https://pi.dev/docs/latest/providers) for every provider, and its [models guide](https://pi.dev/docs/latest/models) for local models and custom endpoints.

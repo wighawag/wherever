@@ -74,7 +74,8 @@ import {
   printInstallHelp,
 } from './commands/install.js';
 import { runConfigCommand } from './commands/config.js';
-import { LoginFlows, describeProviders } from './provider-auth.js';
+import { LoginFlows, describeProviders, storeApiKey } from './provider-auth.js';
+import { EndpointError, listEndpoints, probeEndpointModels, removeEndpoint, upsertEndpoint, validateEndpoint, ENDPOINT_APIS, type EndpointApi } from './model-endpoints.js';
 import { runLoginCommand } from './commands/login.js';
 import { getWhereverConfigPath } from './config-dir.js';
 import { ShipmatesService, type ShipmatesNotifyOutcome } from './shipmates-service.js';
@@ -1242,6 +1243,14 @@ async function main(): Promise<void> {
     getDeviceId: () => sessionPool.getPiDeviceId(),
     onCredentialsChanged: () => broadcastModelsChanged(),
   });
+  // models.json edits (model-endpoints.ts) run one at a time: a save's
+  // reload check, and its restore on failure, must not see another save.
+  let endpointQueue: Promise<unknown> = Promise.resolve();
+  function serializeEndpointChange<T>(fn: () => Promise<T>): Promise<T> {
+    const run = endpointQueue.then(fn, fn);
+    endpointQueue = run.catch(() => {});
+    return run;
+  }
   function broadcastModelsChanged(): void {
     const frame: ServerMessage = { type: 'models_changed' };
     for (const c of clients.values()) {
@@ -2561,7 +2570,10 @@ async function main(): Promise<void> {
         // here as "Not connected" until something else refreshed it.
         await sessionPool.getAvailableModels().catch(() => {});
         sendJSON(res, 200, {
-          providers: await describeProviders(runtime),
+          providers: await describeProviders(runtime, {
+            endpoints: listEndpoints(sessionPool.getModelsPath()),
+            builtinIds: await sessionPool.getBuiltinProviderIds(),
+          }),
           defaultModel: sessionPool.getGlobalDefaultModel(),
           canLogin: typeof (runtime as { login?: unknown }).login === 'function',
         });
@@ -2641,6 +2653,112 @@ async function main(): Promise<void> {
       const result = await loginFlows.logout(parsed.providerId);
       if (!result.ok) sendJSON(res, 500, { error: result.error });
       else sendJSON(res, 200, { ok: true });
+      return;
+    }
+
+    // --- Compatible endpoints: custom providers in models.json (model-endpoints.ts) ---
+    if (pathname === '/models/endpoints/probe' && req.method === 'POST') {
+      let parsed: any;
+      try {
+        parsed = JSON.parse((await readBody(req)) || '{}');
+      } catch {
+        sendJSON(res, 400, { error: 'Invalid request' });
+        return;
+      }
+      if (typeof parsed?.baseUrl !== 'string' || !ENDPOINT_APIS.includes(parsed?.api)) {
+        sendJSON(res, 400, { error: 'baseUrl and api are required' });
+        return;
+      }
+      try {
+        let apiKey: string | undefined = typeof parsed.apiKey === 'string' && parsed.apiKey ? parsed.apiKey : undefined;
+        // Editing an endpoint: its key is not in the form, so use the stored one
+        // (server side only; it never goes back to the client).
+        // Only for the SAME base URL, so a stored key never goes to a new host.
+        const known = typeof parsed.id === 'string' ? listEndpoints(sessionPool.getModelsPath()).get(parsed.id) : undefined;
+        if (!apiKey && known && known.baseUrl?.replace(/\/+$/, '') === parsed.baseUrl.trim().replace(/\/+$/, '')) {
+          try {
+            apiKey = (await (await sessionPool.getModelRuntime()).getAuth(parsed.id))?.auth.apiKey;
+          } catch {
+            /* probe without a key */
+          }
+        }
+        const models = await probeEndpointModels({
+          baseUrl: parsed.baseUrl,
+          api: parsed.api as EndpointApi,
+          apiKey,
+        });
+        sendJSON(res, 200, { models });
+      } catch (err) {
+        sendJSON(res, err instanceof EndpointError ? err.status : 500, { error: (err as Error).message });
+      }
+      return;
+    }
+
+    if (pathname === '/models/endpoints' && req.method === 'POST') {
+      let parsed: any;
+      try {
+        parsed = JSON.parse((await readBody(req)) || '{}');
+      } catch {
+        sendJSON(res, 400, { error: 'Invalid request' });
+        return;
+      }
+      try {
+        // Taken ids: pi built-ins, plus providers extensions registered (in
+        // the live runtime but not from models.json).
+        const endpoints = listEndpoints(sessionPool.getModelsPath());
+        const taken = new Set(await sessionPool.getBuiltinProviderIds());
+        for (const p of (await sessionPool.getModelRuntime()).getProviders()) if (!endpoints.has(p.id)) taken.add(p.id);
+        const input = validateEndpoint(parsed, taken);
+        const apiKey = typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '';
+        const replace = parsed.replace === true;
+        if (!input.noKey && !apiKey && !replace) throw new EndpointError('Enter the API key, or tick "No key needed"');
+        const file = sessionPool.getModelsPath();
+        await serializeEndpointChange(async () => {
+          const { restore } = upsertEndpoint(file, input, { replace });
+          if (!(await sessionPool.reloadModelsExpecting(input.id, true))) {
+            restore();
+            await sessionPool.reloadModelsExpecting(input.id, false).catch(() => false);
+            throw new EndpointError('pi did not accept the new models.json entry; the file was put back as it was', 500);
+          }
+          if (apiKey) await storeApiKey(await sessionPool.getModelRuntime(), input.id, apiKey);
+        });
+        await sessionPool.getAvailableModels().catch(() => {});
+        broadcastModelsChanged();
+        sendJSON(res, 200, { ok: true });
+      } catch (err) {
+        sendJSON(res, err instanceof EndpointError ? err.status : 500, { error: (err as Error).message });
+      }
+      return;
+    }
+
+    if (pathname === '/models/endpoints/remove' && req.method === 'POST') {
+      let parsed: any;
+      try {
+        parsed = JSON.parse((await readBody(req)) || '{}');
+      } catch {
+        sendJSON(res, 400, { error: 'Invalid request' });
+        return;
+      }
+      if (typeof parsed?.id !== 'string') {
+        sendJSON(res, 400, { error: 'id is required' });
+        return;
+      }
+      try {
+        if ((await sessionPool.getBuiltinProviderIds()).has(parsed.id)) throw new EndpointError(`"${parsed.id}" is a pi built-in provider`);
+        await serializeEndpointChange(async () => {
+          if (!listEndpoints(sessionPool.getModelsPath()).has(parsed.id)) throw new EndpointError(`models.json has no provider "${parsed.id}"`, 404);
+          // Its stored key goes too (an orphan credential would linger in
+          // auth.json), first, while pi still knows the provider.
+          const out = await loginFlows.logout(parsed.id);
+          if (!out.ok) console.error(`[wherever] removing endpoint ${parsed.id}: its stored key could not be removed: ${out.error}`);
+          removeEndpoint(sessionPool.getModelsPath(), parsed.id);
+          await sessionPool.reloadModelsExpecting(parsed.id, false);
+        });
+        broadcastModelsChanged();
+        sendJSON(res, 200, { ok: true });
+      } catch (err) {
+        sendJSON(res, err instanceof EndpointError ? err.status : 500, { error: (err as Error).message });
+      }
       return;
     }
 

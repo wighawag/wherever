@@ -1217,6 +1217,8 @@ export class SessionPool {
    */
   private modelsSignature?: string;
   private modelsReload?: Promise<void>;
+  /** The models.json signature last REFUSED (did not parse/validate/refresh). */
+  private modelsRejectedSignature?: string;
   private agentDir: string;
   private idleTimeoutMs: number;
 
@@ -1455,6 +1457,7 @@ export class SessionPool {
       const error = probe.getError();
       if (error && /models\.json/.test(error)) {
         this.modelsSignature = signature;
+        this.modelsRejectedSignature = signature;
         console.error(`[wherever] models.json changed but did not load, keeping the previous models: ${error}`);
         return;
       }
@@ -1463,6 +1466,7 @@ export class SessionPool {
       console.log('[wherever] models.json changed: models reloaded');
     } catch (err) {
       this.modelsSignature = signature;
+      this.modelsRejectedSignature = signature;
       console.error(`[wherever] could not reload models.json: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
@@ -1664,6 +1668,47 @@ export class SessionPool {
   async getModelRuntime(): Promise<ModelRuntime> {
     await this.ensureModels();
     return this.modelRuntime!;
+  }
+
+  /** pi's models.json, where compatible endpoints (model-endpoints.ts) are added. */
+  getModelsPath(): string {
+    return this.modelsPath();
+  }
+
+  private builtinProviderIds?: Promise<ReadonlySet<string>>;
+  /**
+   * The providers pi has WITHOUT models.json: a custom endpoint must not take
+   * one of their ids (that would turn the form into an override of it).
+   */
+  getBuiltinProviderIds(): Promise<ReadonlySet<string>> {
+    this.builtinProviderIds ??= ModelRuntime.create({
+      authPath: path.join(this.agentDir, 'auth.json'),
+      modelsPath: null,
+      refreshOnCreate: false,
+    }).then((rt) => new Set(rt.getProviders().map((p) => p.id)));
+    // A failed lookup is retried next time, not cached for the server's life.
+    this.builtinProviderIds.catch(() => {
+      this.builtinProviderIds = undefined;
+    });
+    return this.builtinProviderIds;
+  }
+
+  /**
+   * Re-read models.json now (after this server wrote it) and say whether
+   * provider `id` loaded (`expectPresent`) or is gone. pi refuses a file that
+   * does not validate and keeps the previous models, so `false` means the
+   * write did not take.
+   */
+  async reloadModelsExpecting(id: string, expectPresent: boolean): Promise<boolean> {
+    // A reload already in flight may have read the file BEFORE this write:
+    // let it finish, so the next one sees the new signature.
+    while (this.modelsReload) await this.modelsReload.catch(() => {});
+    await this.ensureModels();
+    // Refused files keep the previous models, so for an edit the provider
+    // would still look present: check the refusal itself too.
+    if ((await this.modelsFileSignature()) === this.modelsRejectedSignature) return false;
+    const present = !!this.modelRuntime?.getProvider(id);
+    return present === expectPresent;
   }
 
   /** pi's stable installation id (global settings.json), which some OAuth sign-ins need. */

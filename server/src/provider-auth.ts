@@ -89,13 +89,18 @@ export interface ProviderAuthInfo {
   stored: boolean;
   /** The sign-in methods this provider offers here (ambient-only api keys are left out). */
   methods: ProviderLoginMethod[];
+  /** A compatible endpoint added in models.json (not a pi built-in): editable and removable. */
+  endpoint?: { baseUrl?: string; api?: string; models: string[]; keyless?: boolean; images?: boolean; reasoning?: boolean; contextWindow?: number };
 }
 
 /**
  * Every provider pi knows, with its auth status and the sign-in methods it
  * offers. Configured providers first, then by name.
  */
-export async function describeProviders(runtime: AuthRuntime): Promise<ProviderAuthInfo[]> {
+export async function describeProviders(
+  runtime: AuthRuntime,
+  extra: { endpoints?: ReadonlyMap<string, { baseUrl?: string; api?: string; models: string[]; keyless?: boolean; images?: boolean; reasoning?: boolean; contextWindow?: number }>; builtinIds?: ReadonlySet<string> } = {},
+): Promise<ProviderAuthInfo[]> {
   let stored = new Set<string>();
   try {
     const creds = await runtime.listCredentials({ signal: AbortSignal.timeout(15_000) });
@@ -126,6 +131,8 @@ export async function describeProviders(runtime: AuthRuntime): Promise<ProviderA
       stored: stored.has(p.id),
       methods,
     };
+    const endpoint = extra.endpoints?.get(p.id);
+    if (endpoint && extra.builtinIds && !extra.builtinIds.has(p.id)) info.endpoint = endpoint;
     if (status.configured) {
       info.using = runtime.isUsingOAuth(p.id) ? 'oauth' : 'api_key';
       const source = status.label ?? status.source;
@@ -398,6 +405,25 @@ export class LoginFlows {
     if (this.active === flow) this.active = undefined;
     flow.timer = setTimeout(() => this.flows.delete(flow.view.id), this.opts.keepFinishedMs ?? 10 * 60_000);
     flow.timer.unref?.();
+  }
+}
+
+/**
+ * Store an API key for a provider through pi's own api-key sign-in (so it
+ * lands in auth.json exactly as `/login` would put it), answering its one
+ * secret prompt with `key`.
+ */
+export async function storeApiKey(runtime: AuthRuntime, providerId: string, key: string): Promise<void> {
+  try {
+    await runtime.login(providerId, 'api_key', {
+      prompt: async (p) => {
+        if (p.type === 'secret' || p.type === 'text') return key;
+        throw new Error(`unexpected question while saving the key: ${p.message}`);
+      },
+      notify: () => {},
+    });
+  } catch (err) {
+    if (!isCredentialSyncError(err)) throw err;
   }
 }
 

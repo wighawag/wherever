@@ -1,6 +1,9 @@
 import {describe, it, expect} from 'vitest';
 import {
 	HttpError,
+	endpointFormFor,
+	endpointIdFrom,
+	parseModelIds,
 	canSubmitAnswer,
 	flowIsGone,
 	connectableProviders,
@@ -144,5 +147,45 @@ describe('flowIsGone', () => {
 		expect(flowIsGone(new HttpError('No such sign-in', 404))).toBe(true);
 		expect(flowIsGone(new HttpError('boom', 502))).toBe(false);
 		expect(flowIsGone(new TypeError('Failed to fetch'))).toBe(false);
+	});
+});
+
+describe('compatible endpoint helpers', () => {
+	it('derives an id from the name, else from the host', () => {
+		expect(endpointIdFrom('AIReiter', '')).toBe('aireiter');
+		expect(endpointIdFrom('My Gateway!', '')).toBe('my-gateway');
+		expect(endpointIdFrom('', 'https://api.example.com/v1')).toBe('example');
+		expect(endpointIdFrom('', 'not a url')).toBe('');
+	});
+	it('parses model ids from lines, commas or spaces, without duplicates', () => {
+		expect(parseModelIds('a\nb, c  a\n\n')).toEqual(['a', 'b', 'c']);
+	});
+	it('prefills an edit form without any key', () => {
+		const f = endpointFormFor({
+			id: 'local',
+			name: 'Local',
+			configured: true,
+			stored: false,
+			methods: [],
+			endpoint: {
+				baseUrl: 'http://x/v1',
+				api: 'anthropic-messages',
+				models: ['m1', 'm2'],
+				keyless: true,
+				images: true,
+				contextWindow: 200000,
+			},
+		});
+		expect(f).toMatchObject({
+			id: 'local',
+			name: 'Local',
+			api: 'anthropic-messages',
+			noKey: true,
+			apiKey: '',
+			modelsText: 'm1\nm2',
+			images: true,
+			reasoning: false,
+			contextWindow: '200000',
+		});
 	});
 });

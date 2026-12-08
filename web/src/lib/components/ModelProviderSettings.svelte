@@ -27,6 +27,10 @@
 		type LoginFlowView,
 		type ProviderAuthInfo,
 		type ProviderLoginMethod,
+		type EndpointForm,
+		emptyEndpointForm,
+		endpointFormFor,
+		removeEndpoint,
 	} from '$lib/core/provider-auth';
 	import {
 		availableModels,
@@ -35,6 +39,7 @@
 		getToken,
 	} from '$lib/session-store';
 	import CopyButton from './CopyButton.svelte';
+	import EndpointEditor from './EndpointEditor.svelte';
 
 	const FLOW_KEY = 'wherever-login-flow';
 
@@ -58,6 +63,47 @@
 	let outcomeIsError = $state(false);
 
 	let configured = $derived(providers.filter((p) => p.configured));
+	// Connected providers, plus compatible endpoints still waiting for a key.
+	let listed = $derived(providers.filter((p) => p.configured || p.endpoint));
+	let editor = $state<{form: EndpointForm; editing: boolean} | null>(null);
+
+	function openEditor(p?: ProviderAuthInfo) {
+		connecting = false;
+		query = '';
+		lastOutcome = '';
+		error = '';
+		editor = p
+			? {form: endpointFormFor(p), editing: true}
+			: {form: emptyEndpointForm(), editing: false};
+	}
+
+	async function endpointSaved(message: string) {
+		editor = null;
+		outcomeIsError = false;
+		lastOutcome = message;
+		await load();
+		await fetchModels();
+	}
+
+	async function removeCustom(p: ProviderAuthInfo) {
+		if (
+			!confirm(
+				`Remove ${p.name}? Its entry is removed from ~/.pi/agent/models.json on the server (a backup is kept) and its stored key from auth.json, for terminal pi sessions too.`,
+			)
+		)
+			return;
+		busy = true;
+		error = '';
+		try {
+			await removeEndpoint(deps(), p.id);
+			await load();
+			await fetchModels();
+		} catch (err) {
+			error = (err as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
 	let connectable = $derived(connectableProviders(providers, query));
 	let models = $derived($availableModels.models);
 	let defaultMissing = $derived(needsDefaultModel(defaultModel, models));
@@ -256,30 +302,53 @@
 		<p class="selectable text-xs text-rose-400">{loadError}</p>
 	{:else}
 		{#if configured.length === 0}
-			<p class="text-xs text-brand-text">
+			<p class="mb-2 text-xs text-brand-text">
 				No provider is connected yet, so sessions have no model to run on.
-				Connect one below: a subscription you already pay for, or an API key.
+				Connect one below: a subscription you already pay for, an API key, or a
+				compatible endpoint.
 			</p>
-		{:else}
+		{/if}
+		{#if listed.length > 0}
 			<ul class="space-y-1">
-				{#each configured as p (p.id)}
+				{#each listed as p (p.id)}
 					<li class="flex items-center justify-between gap-2 text-xs">
 						<span class="min-w-0 truncate text-brand-text">
-							<span class="text-emerald-400">●</span>
+							<span class={p.configured ? 'text-emerald-400' : 'text-amber-400'}
+								>●</span
+							>
 							{p.name}
 							<span class="text-brand-text-muted"
-								>· {providerStatusLabel(p)}</span
+								>· {p.configured
+									? providerStatusLabel(p)
+									: 'Needs an API key'}</span
 							>
 						</span>
-						{#if p.stored}
-							<button
-								onclick={() => signOut(p)}
-								disabled={busy}
-								class="flex-shrink-0 rounded border border-brand-border bg-brand-surface-2 px-2 py-0.5 text-[10px] text-brand-text-muted transition-colors hover:bg-brand-surface-3 hover:text-brand-text disabled:opacity-50"
-							>
-								Sign out
-							</button>
-						{/if}
+						<span class="flex flex-shrink-0 gap-1">
+							{#if p.endpoint}
+								<button
+									onclick={() => openEditor(p)}
+									disabled={busy}
+									class="rounded border border-brand-border bg-brand-surface-2 px-2 py-0.5 text-[10px] text-brand-text-muted transition-colors hover:bg-brand-surface-3 hover:text-brand-text disabled:opacity-50"
+								>
+									Edit
+								</button>
+								<button
+									onclick={() => removeCustom(p)}
+									disabled={busy}
+									class="rounded border border-brand-border bg-brand-surface-2 px-2 py-0.5 text-[10px] text-brand-text-muted transition-colors hover:bg-brand-surface-3 hover:text-brand-text disabled:opacity-50"
+								>
+									Remove
+								</button>
+							{:else if p.stored}
+								<button
+									onclick={() => signOut(p)}
+									disabled={busy}
+									class="flex-shrink-0 rounded border border-brand-border bg-brand-surface-2 px-2 py-0.5 text-[10px] text-brand-text-muted transition-colors hover:bg-brand-surface-3 hover:text-brand-text disabled:opacity-50"
+								>
+									Sign out
+								</button>
+							{/if}
+						</span>
 					</li>
 				{/each}
 			</ul>
@@ -456,6 +525,15 @@
 					</div>
 				{/each}
 			</div>
+		{:else if editor}
+			{#key editor}
+				<EndpointEditor
+					initial={editor.form}
+					editing={editor.editing}
+					onDone={endpointSaved}
+					onCancel={() => (editor = null)}
+				/>
+			{/key}
 		{:else if !canLogin}
 			<p class="mt-3 text-[11px] text-brand-text-muted">
 				The pi SDK this server runs on cannot sign in from here. Run <code
@@ -501,6 +579,14 @@
 						</li>
 					{/each}
 				</ul>
+				<p class="mt-2 text-[11px] text-brand-text-muted">
+					Not listed (a gateway, a proxy, a local server)?
+					<button
+						onclick={() => openEditor()}
+						class="text-brand-blue hover:underline"
+						>Add a compatible endpoint</button
+					>
+				</p>
 				<button
 					onclick={() => {
 						connecting = false;
@@ -520,6 +606,12 @@
 			>
 				+ Connect a provider
 			</button>
+			<button
+				onclick={() => openEditor()}
+				class="mt-2 w-full rounded border border-brand-border bg-brand-surface-2 px-3 py-2 text-left text-sm text-brand-text transition-colors hover:bg-brand-surface-3"
+			>
+				+ Add a compatible endpoint
+			</button>
 		{/if}
 
 		{#if error}
@@ -527,8 +619,8 @@
 		{/if}
 		<p class="mt-3 text-[10px] leading-relaxed text-brand-text-muted">
 			Stored in pi's ~/.pi/agent on the server, shared with terminal pi. From a
-			terminal: <code>wherever login</code>, <code>wherever model</code>. Local
-			models and custom endpoints go in ~/.pi/agent/models.json.
+			terminal: <code>wherever login</code>, <code>wherever model</code>.
+			Compatible endpoints are custom providers in ~/.pi/agent/models.json.
 		</p>
 	{/if}
 </div>
