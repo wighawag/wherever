@@ -93,6 +93,8 @@ export interface SessionStoreData {
 export interface ModelsStoreData {
 	models: ModelInfo[];
 	loading: boolean;
+	/** A fetch has completed at least once, so an empty list means "no models". */
+	loaded?: boolean;
 }
 
 export const sessionFolders = writable<SessionStoreData>({
@@ -105,7 +107,17 @@ export const sessionFolders = writable<SessionStoreData>({
 export const availableModels = writable<ModelsStoreData>({
 	models: [],
 	loading: false,
+	loaded: false,
 });
+
+/**
+ * A request to open Settings at the model providers section (the "no models"
+ * hints). The page owns `showSettings`; it reacts to a bump of this counter.
+ */
+export const openProviderSettingsRequest = writable(0);
+export function requestProviderSettings(): void {
+	openProviderSettingsRequest.update((n) => n + 1);
+}
 
 // Separate store for the read-only sessions page (sessions.readOnly folders),
 // fetched on demand via /sessions?view=readonly. Kept distinct from the main
@@ -977,6 +989,7 @@ export async function fetchModels(): Promise<void> {
 		availableModels.set({
 			models: data.models || [],
 			loading: false,
+			loaded: true,
 		});
 	} catch (err) {
 		availableModels.update((s) => ({...s, loading: false}));

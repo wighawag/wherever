@@ -1656,6 +1656,48 @@ export class SessionPool {
     return found ? `${defaultProvider}:${defaultModel}` : null;
   }
 
+  /**
+   * The shared model/auth runtime, for provider sign-in (provider-auth.ts).
+   * Signing in on THIS runtime, not a fresh one, is what makes the new
+   * provider's models show up in every session and the picker at once.
+   */
+  async getModelRuntime(): Promise<ModelRuntime> {
+    await this.ensureModels();
+    return this.modelRuntime!;
+  }
+
+  /** pi's stable installation id (global settings.json), which some OAuth sign-ins need. */
+  getPiDeviceId(): string {
+    return SettingsManager.create(process.cwd(), this.agentDir).getOrCreateDeviceId();
+  }
+
+  /**
+   * Set the GLOBAL default model (settings.json `defaultProvider`/`defaultModel`),
+   * what pi's `/model` writes. A folder-local default still wins in its folder.
+   */
+  async setDefaultModel(provider: string, modelId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    const { available } = await this.availableModels();
+    if (!available.some((m: Model<Api>) => m.provider === provider && m.id === modelId)) {
+      return { ok: false, error: `No available model ${provider}/${modelId}` };
+    }
+    const settings = SettingsManager.create(process.cwd(), this.agentDir);
+    settings.setDefaultModelAndProvider(provider, modelId);
+    await settings.flush();
+    return { ok: true };
+  }
+
+  /**
+   * The default model as "provider:modelId", whether or not it is available:
+   * the global settings.json, unless the server's own cwd has a project
+   * override (the same resolution `/models`' `isDefault` uses).
+   */
+  getGlobalDefaultModel(): string | null {
+    const settings = SettingsManager.create(process.cwd(), this.agentDir);
+    const provider = settings.getDefaultProvider();
+    const modelId = settings.getDefaultModel();
+    return provider && modelId ? `${provider}:${modelId}` : null;
+  }
+
   findModel(provider: string, modelId: string): Model<Api> | undefined {
     return this.modelRegistry?.find(provider, modelId);
   }

@@ -15,7 +15,7 @@ It is one package (`wherever-dev`) with nothing else to install: the agent runs 
 ### 📱 Your sessions, from any device
 
 - **Many sessions at once** across your project folders, created, resumed and forked from the browser, grouped by folder in a collapsible sidebar, with an indicator on the ones an agent is working in.
-- **Terminal and browser in sync.** A session you started in a terminal is mirrored live to the dashboard (prompts, thinking, tool calls, output), both ways. Close the terminal and the server carries the session on headless; open it again and control goes back to the terminal with nothing lost. (See [Mirror a terminal session](#6-mirror-a-terminal-session-optional).)
+- **Terminal and browser in sync.** A session you started in a terminal is mirrored live to the dashboard (prompts, thinking, tool calls, output), both ways. Close the terminal and the server carries the session on headless; open it again and control goes back to the terminal with nothing lost. (See [Mirror a terminal session](#7-mirror-a-terminal-session-optional).)
 - **Installable PWA, built for phones.** Collapsible composer, input queueing while the agent works (a message sent mid-reply steers it), layout locks against mobile keyboard glitches.
 - **Made for weak connections.** Reopening the app shows the conversation at once from an on-device cache. Big frames are chunked and compressed, large tool images load lazily, streamed output is batched, and a dropped socket is detected and replaced quickly.
 - **Conversation mode.** Dictate (hold-to-talk or click, with the browser's speech engine or a cloud one such as Whisper-compatible endpoints), auto-send when you stop speaking, have replies spoken back, and let the mic reopen after each answer. It is set per conversation.
@@ -102,7 +102,36 @@ On macOS, `brew install fnm` first, then the same `fnm install --lts` and `fnm d
 npm install -g wherever-dev
 ```
 
-#### 2. Start the Server
+#### 2. Connect a Model Provider
+
+Sessions need a model, and a model needs a provider you can use: a subscription you already pay for (Claude Pro/Max, ChatGPT Plus/Pro, GitHub Copilot, ...), an API key, or a local model. Set one up in either place:
+
+- **From the dashboard** (after [step 3](#3-start-the-server)): open Settings (⚙), then **Model providers**, then **Connect a provider**. Pick a provider, sign in or paste an API key, and choose the default model for new sessions. Until a provider is connected, every model field shows a "No model is available" hint that leads there.
+- **From a terminal** on the server:
+
+  ```bash
+  wherever login              # pick a provider, then sign in or paste an API key
+  wherever login anthropic    # or name it (add --oauth or --api-key to skip the question)
+  wherever model              # list the models you can use, and pick the default
+  wherever providers          # what is configured, and how
+  wherever logout anthropic   # remove a stored credential
+  ```
+
+A sign-in started from a phone or another computer works too. When the provider offers a device code or a copy-code login (labelled "headless"), use it. With a browser login, the provider's page ends on a `http://localhost/...` address that does not load: that is expected, so copy that address and paste it into the box shown with the sign-in.
+
+Either way, nothing is wherever-specific: wherever reads [pi](https://pi.dev)'s own configuration in `~/.pi/agent/`, exactly as a terminal pi does. Credentials go in `auth.json`, the default model in `settings.json` (`defaultProvider`/`defaultModel`), and custom providers and local models in `models.json`. If you already use pi, the providers you set up there are already available here, and a terminal pi's `/login` and `/model` do the same job. Changes reach a running server by themselves, with no restart. See pi's [provider guide](https://pi.dev/docs/latest/providers) for every provider, and its [models guide](https://pi.dev/docs/latest/models) for local models and custom endpoints.
+
+You can also write `~/.pi/agent/auth.json` by hand (keep it `chmod 600`). A `key` may be a command prefixed with `!`, run when the key is first needed, so the secret never sits in the file:
+
+```json
+{
+  "anthropic": {"type": "api_key", "key": "!pass show anthropic"}
+}
+```
+
+> **Environment variables and the background service.** pi also accepts a key from the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...). That works with `wherever start` in a shell that exports it, but the service from [step 4](#4-run-as-a-background-service-optional) does **not** read your shell profile, so a key exported there never reaches it. Prefer the sign-in above or `auth.json`; or put the variable in the unit (`systemctl --user edit wherever`, then `Environment=ANTHROPIC_API_KEY=...` or an `EnvironmentFile=`).
+
+#### 3. Start the Server
 
 ```bash
 wherever start
@@ -115,7 +144,7 @@ _The self-signed certificate is fine for everyday use, but browsers will not tre
 
 To reach it from your phone, see [Remote Access & Security](#remote-access--security-tailscale-headscale--outside-access).
 
-#### 3. Run as a Background Service (Optional)
+#### 4. Run as a Background Service (Optional)
 
 Instead of keeping a terminal open, you can install Wherever as a background service that starts automatically and restarts on failure:
 
@@ -123,7 +152,7 @@ Instead of keeping a terminal open, you can install Wherever as a background ser
 wherever install
 ```
 
-This installs and starts a per-user service (a **systemd** user unit on Linux and in WSL2, or a **launchd** LaunchAgent on macOS). It also adds the terminal bridge extension (`@wherever-dev/pi`) to `~/.pi/agent/settings.json` for you (unless it is already configured, or you pass `--no-pi-config`), so a terminal `pi`, if you use one, is [mirrored](#6-mirror-a-terminal-session-optional) automatically.
+This installs and starts a per-user service (a **systemd** user unit on Linux and in WSL2, or a **launchd** LaunchAgent on macOS). It also adds the terminal bridge extension (`@wherever-dev/pi`) to `~/.pi/agent/settings.json` for you (unless it is already configured, or you pass `--no-pi-config`), so a terminal `pi`, if you use one, is [mirrored](#7-mirror-a-terminal-session-optional) automatically.
 
 Server flags are baked into the service, so you can pass them through at install time:
 
@@ -242,7 +271,7 @@ The service runs a fixed path to the installed `wherever-dev` package, so updati
 
 > Note: the server is started with the explicit `wherever start` verb. A bare `wherever` prints the command help. All server flags below apply to `wherever start`.
 
-#### 4. Turn on the Assistant (Optional)
+#### 5. Turn on the Assistant (Optional)
 
 Point wherever at a folder for the assistant in `~/.wherever/config.json` (create a starter file with `wherever config init`) and restart the server:
 
@@ -269,7 +298,7 @@ The folder is created and seeded on start (an `AGENTS.md` for the assistant, one
 
 Only one server may own an assistant folder: a second server pointed at the same folder refuses to start its assistant and says why in its log.
 
-#### 5. Add Shipmates (Optional)
+#### 6. Add Shipmates (Optional)
 
 Install the [shipmates](https://github.com/wighawag/shipmates) extension:
 
@@ -279,9 +308,9 @@ pi install npm:@shipmates/pi
 
 wherever notices it on its own (nothing to configure) and shows presence, the "🙋 Needs you" inbox and spawned sessions. Set `"shipmates": {"enabled": false}` in `config.json` to turn that off.
 
-#### 6. Mirror a Terminal Session (Optional)
+#### 7. Mirror a Terminal Session (Optional)
 
-You do not need anything in a terminal to use Wherever: the server runs agent sessions itself. If you also work in the [pi](https://pi.dev) CLI and want those terminal sessions mirrored to the dashboard, add the bridge extension (`wherever install` from step 3 already does this for you):
+You do not need anything in a terminal to use Wherever: the server runs agent sessions itself. If you also work in the [pi](https://pi.dev) CLI and want those terminal sessions mirrored to the dashboard, add the bridge extension (`wherever install` from step 4 already does this for you):
 
 ```bash
 pi install npm:@wherever-dev/pi
@@ -458,7 +487,7 @@ A blank `#token=` is ignored rather than stored, so a malformed link cannot log 
 
 ### Terminal Bridge Settings
 
-Only relevant when you [mirror a terminal session](#6-mirror-a-terminal-session-optional). Whenever you run `pi`, you can override the bridge defaults (or set them under `remote` in `config.json`):
+Only relevant when you [mirror a terminal session](#7-mirror-a-terminal-session-optional). Whenever you run `pi`, you can override the bridge defaults (or set them under `remote` in `config.json`):
 
 - `--remote-host` (Default: `127.0.0.1`)
 - `--remote-port` (Default: `31415`)
@@ -717,7 +746,7 @@ To allow access from devices on your local home network (Wi-Fi):
    wherever start --host 0.0.0.0 --token your-secure-token
    ```
 2. Find the server machine's local network IP (e.g., `192.168.1.50`) and open `https://192.168.1.50:31415` in your client's browser.
-3. If you [mirror a terminal session](#6-mirror-a-terminal-session-optional) from another computer on the same local network, point its `pi` at the server:
+3. If you [mirror a terminal session](#7-mirror-a-terminal-session-optional) from another computer on the same local network, point its `pi` at the server:
    ```bash
    pi --remote-host 192.168.1.50 --remote-token your-secure-token
    ```

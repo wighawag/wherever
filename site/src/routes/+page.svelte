@@ -146,6 +146,12 @@
 			code: 'npm install -g wherever-dev',
 		},
 		{
+			title: 'Connect a Model Provider',
+			description:
+				'Sign in to a subscription you already pay for (Claude, ChatGPT, Copilot, ...) or paste an API key, from the dashboard (Settings, Model providers) or from a terminal. It is pi\'s own configuration, so providers you already set up in pi just work.',
+			code: 'wherever login     # pick a provider, sign in or paste a key\nwherever model     # pick the default model',
+		},
+		{
 			title: 'Run it as a Service',
 			description:
 				'Install a background service (systemd on Linux, launchd on macOS) that starts on boot and wires in the terminal bridge, so a terminal session, if you use one, is mirrored automatically. Or just run it in the foreground with wherever start.',
@@ -554,7 +560,7 @@
 				<span class="gradient-text">Get started in minutes</span>
 			</h2>
 			<p class="mx-auto max-w-xl text-lg text-brand-text-muted">
-				Three steps to drive your agents from any device, and two more when you
+				Four steps to drive your agents from any device, and two more when you
 				want the assistant and shipmates.
 			</p>
 		</div>

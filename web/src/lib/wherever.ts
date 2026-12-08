@@ -46,6 +46,7 @@ import {
 	getToken,
 	uploadMethodStore,
 	fetchSessions,
+	fetchModels,
 	setSessionWorking,
 	searchFolderStore,
 	searchCreateRemoteStore,
@@ -977,6 +978,11 @@ client.onMessage((msg) => {
 
 		case 'sessions_updated':
 			fetchSessions();
+			break;
+
+		case 'models_changed':
+			// A provider sign-in/out or a new default model (provider-auth.ts).
+			fetchModels();
 			break;
 
 		case 'shipmates_update':

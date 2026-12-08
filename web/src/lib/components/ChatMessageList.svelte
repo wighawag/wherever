@@ -1,4 +1,5 @@
 <script lang="ts">
+	import NoModelsHint from './NoModelsHint.svelte';
 	import {
 		messages,
 		isStreaming,
@@ -888,6 +889,7 @@
 								class="w-full rounded border border-brand-border bg-brand-surface-3 px-3 py-2 text-sm text-brand-text placeholder-brand-text-muted focus:border-brand-blue focus:outline-none"
 							/>
 						{/if}
+						<NoModelsHint />
 					</div>
 
 					{#if pathStatus.exists !== true && pathStatus.matchingRule}

@@ -3,6 +3,7 @@
 	import ConnectionSettings from '$lib/components/ConnectionSettings.svelte';
 	import AssistantPushSettings from '$lib/components/AssistantPushSettings.svelte';
 	import AssistantTelegramSettings from '$lib/components/AssistantTelegramSettings.svelte';
+	import ModelProviderSettings from '$lib/components/ModelProviderSettings.svelte';
 	import {telegramSectionVisible} from '$lib/core/telegram-settings';
 	import ChatMessageList from '$lib/components/ChatMessageList.svelte';
 	import ChatInput from '$lib/components/ChatInput.svelte';
@@ -93,6 +94,7 @@
 		fetchSessions,
 		fetchReadOnlySessions,
 		availableModels,
+		openProviderSettingsRequest,
 		searchFolderStore,
 		searchDefaultModelStore,
 		appearanceStore,
@@ -107,7 +109,7 @@
 		dismissYourTurn,
 	} from '$lib/session-store';
 	import {canDismissWaiting} from '$lib/core/live-sessions';
-	import {onMount} from 'svelte';
+	import {onMount, tick} from 'svelte';
 	import {version} from '$app/environment';
 	import {url} from '$lib/core/utils/web/path';
 	import {
@@ -214,6 +216,22 @@
 	// The current-session line's ▾: app and server versions and Leave session.
 	let currentLineOpen = $state(false);
 	let showSettings = $state(false);
+
+	// The "no models" hints ask for Settings at the model providers section.
+	let lastProviderRequest = 0;
+	$effect(() => {
+		const n = $openProviderSettingsRequest;
+		if (n === lastProviderRequest) return;
+		lastProviderRequest = n;
+		showSettings = true;
+		if (isDesktop) setSidebarCollapsed(false);
+		else sidebarOpen = true;
+		void tick().then(() =>
+			document
+				.getElementById('model-providers')
+				?.scrollIntoView({behavior: 'smooth', block: 'start'}),
+		);
+	});
 	let autoConnect = $state(true);
 	let interruptedTimeout: ReturnType<typeof setTimeout> | null = null;
 	let chatList: {forceScrollToBottom: () => void};
@@ -1127,6 +1145,10 @@
 						token=""
 						onConnected={handleConnected}
 					/>
+
+					{#if appState.connected}
+						<ModelProviderSettings />
+					{/if}
 
 					{#if $assistantStatusStore.active && $assistantStatusStore.webPush?.enabled}
 						<AssistantPushSettings

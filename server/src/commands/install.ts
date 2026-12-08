@@ -678,6 +678,10 @@ Usage:
   wherever service-status          Show the service status
   wherever config init             Write a starter config.json (refuses to overwrite)
   wherever config show             Show the config path and the effective config
+  wherever login [PROVIDER]        Sign in to a model provider (subscription or API key)
+  wherever logout PROVIDER         Remove a provider's stored credential
+  wherever model [PROVIDER/MODEL]  List usable models; set the default one
+  wherever providers               List providers and how each is configured
   wherever notify --title T [...]  Notify the user through the running server
                                    (see: wherever notify --help)
   wherever --version               Show the installed version

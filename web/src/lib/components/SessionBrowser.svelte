@@ -1,4 +1,5 @@
 <script lang="ts">
+	import NoModelsHint from './NoModelsHint.svelte';
 	import {
 		sessionFolders,
 		readOnlySessionFolders,
@@ -977,6 +978,7 @@
 							class="w-full rounded border border-brand-border bg-brand-dark/60 px-2 py-1 text-xs text-brand-text placeholder-brand-text-muted focus:border-brand-blue focus:outline-none"
 						/>
 					{/if}
+					<NoModelsHint />
 				</div>
 
 				{#if sidebarPathStatus.exists !== true && sidebarPathStatus.matchingRule}
@@ -1397,6 +1399,7 @@
 						class="w-full rounded border border-brand-border bg-brand-surface-3 px-2 py-1.5 text-xs text-brand-text placeholder-brand-text-muted"
 					/>
 				{/if}
+				<NoModelsHint />
 			</div>
 			<div class="flex justify-end gap-2">
 				<button

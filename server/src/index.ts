@@ -74,6 +74,8 @@ import {
   printInstallHelp,
 } from './commands/install.js';
 import { runConfigCommand } from './commands/config.js';
+import { LoginFlows, describeProviders } from './provider-auth.js';
+import { runLoginCommand } from './commands/login.js';
 import { getWhereverConfigPath } from './config-dir.js';
 import { ShipmatesService, type ShipmatesNotifyOutcome } from './shipmates-service.js';
 import { registerShipmatesHost, WhereverShipmatesHost } from './shipmates-host.js';
@@ -1232,6 +1234,20 @@ async function main(): Promise<void> {
   );
   const sessionPool = new SessionPool(idleTimeout, { getStarred: readStarredSet, getClosed: readClosedSet });
   await sessionPool.initialize();
+
+  // Provider sign-in from the dashboard (provider-auth.ts), on the pool's
+  // shared model runtime so every session sees a new provider at once.
+  const loginFlows = new LoginFlows({
+    getRuntime: () => sessionPool.getModelRuntime(),
+    getDeviceId: () => sessionPool.getPiDeviceId(),
+    onCredentialsChanged: () => broadcastModelsChanged(),
+  });
+  function broadcastModelsChanged(): void {
+    const frame: ServerMessage = { type: 'models_changed' };
+    for (const c of clients.values()) {
+      if (!c.isCliBridge) sendWS(c.ws, frame);
+    }
+  }
 
   // The assistant folder (opt-in via `assistantFolder`, see assistant-folder.ts):
   // resolved, created, locked and seeded ONCE here, so a config change takes
@@ -2530,6 +2546,123 @@ async function main(): Promise<void> {
     if (pathname === '/models' && req.method === 'GET') {
       const models = await sessionPool.getAvailableModels();
       sendJSON(res, 200, { models });
+      return;
+    }
+
+    // --- Model providers: sign-in, sign-out, default model (provider-auth.ts) ---
+    // Behind the /models token gate. The sign-in itself is a server-side flow
+    // the dashboard polls and answers, so it survives a phone going to sleep.
+    if (pathname === '/models/providers' && req.method === 'GET') {
+      try {
+        const runtime = await sessionPool.getModelRuntime();
+        // The auth status below comes from pi's availability snapshot, which
+        // only a provider-less getAvailable() refreshes: without this, a
+        // sign-in from a terminal (`wherever login`, pi's /login) would show
+        // here as "Not connected" until something else refreshed it.
+        await sessionPool.getAvailableModels().catch(() => {});
+        sendJSON(res, 200, {
+          providers: await describeProviders(runtime),
+          defaultModel: sessionPool.getGlobalDefaultModel(),
+          canLogin: typeof (runtime as { login?: unknown }).login === 'function',
+        });
+      } catch (err) {
+        sendJSON(res, 500, { error: (err as Error).message || 'Models are not available' });
+      }
+      return;
+    }
+
+    if (pathname === '/models/login' && req.method === 'POST') {
+      let parsed: any;
+      try {
+        parsed = JSON.parse((await readBody(req)) || '{}');
+      } catch {
+        sendJSON(res, 400, { error: 'Invalid request' });
+        return;
+      }
+      if (typeof parsed?.providerId !== 'string' || (parsed?.method !== 'oauth' && parsed?.method !== 'api_key')) {
+        sendJSON(res, 400, { error: 'providerId and method ("oauth" or "api_key") are required' });
+        return;
+      }
+      const result = await loginFlows.start(parsed.providerId, parsed.method);
+      if (!result.ok) sendJSON(res, 400, { error: result.error });
+      else sendJSON(res, 200, { flow: result.flow });
+      return;
+    }
+
+    {
+      const m = /^\/models\/login\/([0-9a-f-]{36})(?:\/(answer|cancel))?$/.exec(pathname);
+      if (m) {
+        const [, flowId, action] = m;
+        if (!action && req.method === 'GET') {
+          const flow = loginFlows.get(flowId);
+          if (!flow) sendJSON(res, 404, { error: 'No such sign-in' });
+          else sendJSON(res, 200, { flow });
+          return;
+        }
+        if (action && req.method === 'POST') {
+          let result;
+          if (action === 'cancel') {
+            result = loginFlows.cancel(flowId);
+          } else {
+            let parsed: any;
+            try {
+              parsed = JSON.parse((await readBody(req)) || '{}');
+            } catch {
+              sendJSON(res, 400, { error: 'Invalid request' });
+              return;
+            }
+            if (typeof parsed?.promptId !== 'string' || typeof parsed?.value !== 'string') {
+              sendJSON(res, 400, { error: 'promptId and value are required' });
+              return;
+            }
+            result = loginFlows.answer(flowId, parsed.promptId, parsed.value);
+          }
+          if (!result.ok) sendJSON(res, result.status, { error: result.error });
+          else sendJSON(res, 200, { flow: result.flow });
+          return;
+        }
+        sendJSON(res, 405, { error: 'Method not allowed' });
+        return;
+      }
+    }
+
+    if (pathname === '/models/logout' && req.method === 'POST') {
+      let parsed: any;
+      try {
+        parsed = JSON.parse((await readBody(req)) || '{}');
+      } catch {
+        sendJSON(res, 400, { error: 'Invalid request' });
+        return;
+      }
+      if (typeof parsed?.providerId !== 'string') {
+        sendJSON(res, 400, { error: 'providerId is required' });
+        return;
+      }
+      const result = await loginFlows.logout(parsed.providerId);
+      if (!result.ok) sendJSON(res, 500, { error: result.error });
+      else sendJSON(res, 200, { ok: true });
+      return;
+    }
+
+    if (pathname === '/models/default' && req.method === 'POST') {
+      let parsed: any;
+      try {
+        parsed = JSON.parse((await readBody(req)) || '{}');
+      } catch {
+        sendJSON(res, 400, { error: 'Invalid request' });
+        return;
+      }
+      if (typeof parsed?.provider !== 'string' || typeof parsed?.modelId !== 'string') {
+        sendJSON(res, 400, { error: 'provider and modelId are required' });
+        return;
+      }
+      const result = await sessionPool.setDefaultModel(parsed.provider, parsed.modelId);
+      if (!result.ok) {
+        sendJSON(res, 400, { error: result.error });
+        return;
+      }
+      broadcastModelsChanged();
+      sendJSON(res, 200, { ok: true });
       return;
     }
 
@@ -3924,6 +4057,7 @@ This encrypts all network traffic securely and enables safe, private remote acce
     shipmates.stop();
     unregisterShipmatesHost();
     clearInterval(shipmatesPurgeTimer);
+    loginFlows.dispose();
     await sessionPool.disposeAll();
     assistant.release();
     server.close();
@@ -5644,6 +5778,20 @@ function dispatch(): void {
         },
         (err) => {
           console.error(`wherever notify: ${(err as Error).message}`);
+          process.exitCode = 1;
+        },
+      );
+      return;
+    case 'login':
+    case 'logout':
+    case 'model':
+    case 'providers':
+      runLoginCommand(verb, rest).then(
+        (code) => {
+          process.exitCode = code;
+        },
+        (err) => {
+          console.error(`wherever ${verb}: ${(err as Error).message}`);
           process.exitCode = 1;
         },
       );

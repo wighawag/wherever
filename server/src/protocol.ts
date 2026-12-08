@@ -344,6 +344,9 @@ export type ServerMessage =
   // the TRUE offset). `done` + `savedPath` when the upload already finished.
   | { type: 'upload_offset'; uploadId: string; offset: number; done?: boolean; savedPath?: string }
   | { type: 'sessions_updated' }
+  // Broadcast to every dashboard after a provider sign-in or sign-out, or a new
+  // default model (provider-auth.ts): refetch GET /models.
+  | { type: 'models_changed' }
   // Server -> client: the assistant session to open, answering
   // `assistant_open` / `assistant_reset` (to the asker only).
   | { type: 'assistant_current'; sessionFile: string; sessionId: string; cwd: string }
