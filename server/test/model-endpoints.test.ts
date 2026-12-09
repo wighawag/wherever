@@ -1,12 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  CATALOG_THINKING_METADATA_DISABLE_ENV,
   EndpointError,
   listEndpoints,
   probeEndpointModels,
   removeEndpoint,
+  repairCatalogThinkingMetadata,
   upsertEndpoint,
   validateEndpoint,
 } from '../src/model-endpoints.ts';
@@ -124,6 +127,151 @@ describe('probeEndpointModels', () => {
     }) as unknown as typeof fetch;
     await expect(probeEndpointModels({ baseUrl: 'https://x/api', api: 'anthropic-messages' }, fake)).rejects.toThrow(/by hand/);
     expect(urls).toEqual(['https://x/api/v1/models', 'https://x/api/models']);
+  });
+});
+
+describe('Anthropic thinking compatibility', () => {
+  it('repairs a legacy catalog Claude entry so its request uses adaptive thinking', async () => {
+    const input = validateEndpoint({ ...valid, models: ['claude-opus-5-5'], reasoning: true, noKey: true }, builtins);
+    upsertEndpoint(file, input);
+
+    async function request() {
+      const runtime = await ModelRuntime.create({
+        authPath: path.join(dir, 'auth.json'),
+        modelsPath: file,
+        refreshOnCreate: false,
+      });
+      const model = runtime.getModel('aireiter', 'claude-opus-5-5');
+      expect(model).toBeDefined();
+      let payload: any;
+      const fetchImpl = (async (_url: string, init: RequestInit) => {
+        payload = JSON.parse(String(init.body));
+        if (payload.thinking?.type === 'enabled') {
+          return new Response(
+            JSON.stringify({
+              type: 'error',
+              error: {
+                type: 'invalid_request_error',
+                message: '"thinking.type.enabled" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.',
+              },
+            }),
+            { status: 400, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        const streamEvents = [
+          ['message_start', { type: 'message_start', message: { id: 'msg_1', model: model!.id, usage: { input_tokens: 1, output_tokens: 0 } } }],
+          ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
+          ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } }],
+          ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+          ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } }],
+          ['message_stop', { type: 'message_stop' }],
+        ];
+        return new Response(streamEvents.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join(''), {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      }) as unknown as typeof fetch;
+      const events = [];
+      for await (const event of runtime.streamSimple(
+        model!,
+        { messages: [{ role: 'user', content: 'hello', timestamp: 1 }] },
+        { reasoning: 'high', fetch: fetchImpl },
+      )) {
+        events.push(event);
+      }
+      return { last: events.at(-1)!, payload, model: model! };
+    }
+
+    // The mocked endpoint proves that this loop catches the original failure,
+    // rather than passing because an unrelated request happened to succeed.
+    const legacy = await request();
+    expect(legacy.last).toMatchObject({ type: 'error' });
+    if (legacy.last.type !== 'error') throw new Error('the legacy request unexpectedly succeeded');
+    expect(legacy.last.error.errorMessage).toContain('thinking.type.enabled');
+    expect(legacy.last.error.errorMessage).toContain('is not supported for this model');
+
+    const builtinRuntime = await ModelRuntime.create({
+      authPath: path.join(dir, 'builtin-auth.json'),
+      modelsPath: null,
+      refreshOnCreate: false,
+    });
+    upsertEndpoint(file, input, { replace: true, knownModels: builtinRuntime.getModels('anthropic') });
+    const fixed = await request();
+    expect(fixed.model).toMatchObject({ compat: { forceAdaptiveThinking: true } });
+    if (fixed.last.type === 'error') throw new Error(fixed.last.error.errorMessage);
+    expect(fixed.last).toMatchObject({ type: 'done' });
+    expect(fixed.payload.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+    expect(fixed.payload.output_config).toEqual({ effort: 'high' });
+  });
+});
+
+describe('repairCatalogThinkingMetadata', () => {
+  const knownModels = [{ id: 'claude-opus-5-5', compat: { forceAdaptiveThinking: true }, thinkingLevelMap: { off: null, high: 'high' } }];
+  const legacyProvider = () => ({ baseUrl: 'https://x/api', api: 'anthropic-messages', models: [{ id: 'claude-opus-5-5', reasoning: true }] });
+
+  it('repairs once and makes no second write or backup', () => {
+    fs.writeFileSync(file, JSON.stringify({ providers: { aireiter: legacyProvider() } }));
+    expect(repairCatalogThinkingMetadata(file, knownModels)).toBe(true);
+    const repaired = fs.readFileSync(file, 'utf8');
+    expect(JSON.parse(repaired).providers.aireiter.models[0]).toMatchObject({ compat: { forceAdaptiveThinking: true }, thinkingLevelMap: { off: null, high: 'high' } });
+    expect(repairCatalogThinkingMetadata(file, knownModels)).toBe(false);
+    expect(fs.readFileSync(file, 'utf8')).toBe(repaired);
+    expect(fs.readdirSync(dir).filter((f) => f.startsWith('models.json.bak-wherever-'))).toHaveLength(1);
+  });
+
+  it('leaves non-Anthropic providers and unknown model ids untouched', () => {
+    const data = {
+      providers: {
+        open: { api: 'openai-completions', models: [{ id: 'claude-opus-5-5' }] },
+        custom: { api: 'anthropic-messages', models: [{ id: 'custom-claude' }] },
+      },
+    };
+    const text = JSON.stringify(data);
+    fs.writeFileSync(file, text);
+    expect(repairCatalogThinkingMetadata(file, knownModels)).toBe(false);
+    expect(fs.readFileSync(file, 'utf8')).toBe(text);
+    expect(fs.readdirSync(dir).filter((f) => f.startsWith('models.json.bak-wherever-'))).toEqual([]);
+  });
+
+  it('leaves JSONC and symlinked files untouched', () => {
+    const jsonc = `{ // hand-written\n "providers": ${JSON.stringify({ aireiter: legacyProvider() }).slice(1, -1)}\n}`;
+    fs.writeFileSync(file, jsonc);
+    expect(repairCatalogThinkingMetadata(file, knownModels)).toBe(false);
+    expect(fs.readFileSync(file, 'utf8')).toBe(jsonc);
+
+    const real = path.join(dir, 'real.json');
+    const legacy = JSON.stringify({ providers: { aireiter: legacyProvider() } });
+    fs.writeFileSync(real, legacy);
+    fs.rmSync(file);
+    fs.symlinkSync(real, file);
+    expect(repairCatalogThinkingMetadata(file, knownModels)).toBe(false);
+    expect(fs.readFileSync(real, 'utf8')).toBe(legacy);
+  });
+
+  it('leaves a read-only file untouched', () => {
+    const text = JSON.stringify({ providers: { aireiter: legacyProvider() } });
+    fs.writeFileSync(file, text, { mode: 0o400 });
+    expect(repairCatalogThinkingMetadata(file, knownModels)).toBe(false);
+    expect(fs.readFileSync(file, 'utf8')).toBe(text);
+    expect(fs.readdirSync(dir).filter((f) => f.startsWith('models.json.bak-wherever-'))).toEqual([]);
+  });
+
+  it('honors the shared kill switch for startup repair and endpoint writes', () => {
+    const legacy = JSON.stringify({ providers: { aireiter: legacyProvider() } });
+    fs.writeFileSync(file, legacy);
+    const previous = process.env[CATALOG_THINKING_METADATA_DISABLE_ENV];
+    process.env[CATALOG_THINKING_METADATA_DISABLE_ENV] = '1';
+    try {
+      expect(repairCatalogThinkingMetadata(file, knownModels)).toBe(false);
+      expect(fs.readFileSync(file, 'utf8')).toBe(legacy);
+      upsertEndpoint(file, validateEndpoint({ ...valid, models: ['claude-opus-5-5'], reasoning: true }, builtins), { replace: true, knownModels });
+      const model = JSON.parse(fs.readFileSync(file, 'utf8')).providers.aireiter.models[0];
+      expect(model.compat).toBeUndefined();
+      expect(model.thinkingLevelMap).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete process.env[CATALOG_THINKING_METADATA_DISABLE_ENV];
+      else process.env[CATALOG_THINKING_METADATA_DISABLE_ENV] = previous;
+    }
   });
 });
 

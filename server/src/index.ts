@@ -75,7 +75,7 @@ import {
 } from './commands/install.js';
 import { runConfigCommand } from './commands/config.js';
 import { LoginFlows, describeProviders, storeApiKey } from './provider-auth.js';
-import { EndpointError, listEndpoints, probeEndpointModels, removeEndpoint, upsertEndpoint, validateEndpoint, ENDPOINT_APIS, type EndpointApi } from './model-endpoints.js';
+import { catalogThinkingMetadataEnabled, EndpointError, listEndpoints, probeEndpointModels, removeEndpoint, upsertEndpoint, validateEndpoint, ENDPOINT_APIS, type EndpointApi } from './model-endpoints.js';
 import { runLoginCommand } from './commands/login.js';
 import { getWhereverConfigPath } from './config-dir.js';
 import { ShipmatesService, type ShipmatesNotifyOutcome } from './shipmates-service.js';
@@ -2713,8 +2713,9 @@ async function main(): Promise<void> {
         const replace = parsed.replace === true;
         if (!input.noKey && !apiKey && !replace) throw new EndpointError('Enter the API key, or tick "No key needed"');
         const file = sessionPool.getModelsPath();
+        const knownModels = catalogThinkingMetadataEnabled() && input.api === 'anthropic-messages' ? await sessionPool.getBuiltinModels('anthropic') : undefined;
         await serializeEndpointChange(async () => {
-          const { restore } = upsertEndpoint(file, input, { replace });
+          const { restore } = upsertEndpoint(file, input, { replace, knownModels });
           if (!(await sessionPool.reloadModelsExpecting(input.id, true))) {
             restore();
             await sessionPool.reloadModelsExpecting(input.id, false).catch(() => false);

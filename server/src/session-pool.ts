@@ -1020,6 +1020,7 @@ import { withoutCliBridgeExtension } from './cli-bridge-extension.js';
 import { serverBuiltinExtensions } from './builtin-extensions.js';
 import type { PiSdkConfig } from './pi-sdk-policy.js';
 import { markWhereverServerProcess } from './server-process-marker.js';
+import { catalogThinkingMetadataEnabled, repairCatalogThinkingMetadata } from './model-endpoints.js';
 import {
   bindServerSessionExtensions,
   shutdownAndDisposeAgentSession,
@@ -1378,6 +1379,17 @@ export class SessionPool {
     const agentDir = getAgentDir();
     this.agentDir = agentDir;
     this.modelsReady = (async () => {
+      // Upgrade compatible endpoints written before adaptive-thinking metadata
+      // was inherited. The repair is atomic, makes a backup, and is a no-op for
+      // JSONC, symlinks, read-only files and entries with explicit overrides.
+      // A catalog problem must not take down the ordinary model load.
+      if (catalogThinkingMetadataEnabled()) {
+        try {
+          repairCatalogThinkingMetadata(this.modelsPath(), await this.getBuiltinModels('anthropic'));
+        } catch (err) {
+          console.error(`[wherever] could not repair compatible-endpoint thinking metadata: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
       // Taken BEFORE the load, so an edit landing during it reads as a change.
       this.modelsSignature = await this.modelsFileSignature();
       const runtime = await ModelRuntime.create({
@@ -1675,22 +1687,38 @@ export class SessionPool {
     return this.modelsPath();
   }
 
+  private builtinRuntime?: Promise<ModelRuntime>;
   private builtinProviderIds?: Promise<ReadonlySet<string>>;
+  /** Pi's catalog without the user's models.json, shared by endpoint validation and metadata lookup. */
+  private getBuiltinRuntime(): Promise<ModelRuntime> {
+    this.builtinRuntime ??= ModelRuntime.create({
+      authPath: path.join(this.agentDir, 'auth.json'),
+      modelsPath: null,
+      refreshOnCreate: false,
+    });
+    this.builtinRuntime.catch(() => {
+      this.builtinRuntime = undefined;
+      this.builtinProviderIds = undefined;
+    });
+    return this.builtinRuntime;
+  }
+
   /**
    * The providers pi has WITHOUT models.json: a custom endpoint must not take
    * one of their ids (that would turn the form into an override of it).
    */
   getBuiltinProviderIds(): Promise<ReadonlySet<string>> {
-    this.builtinProviderIds ??= ModelRuntime.create({
-      authPath: path.join(this.agentDir, 'auth.json'),
-      modelsPath: null,
-      refreshOnCreate: false,
-    }).then((rt) => new Set(rt.getProviders().map((p) => p.id)));
+    this.builtinProviderIds ??= this.getBuiltinRuntime().then((rt) => new Set(rt.getProviders().map((p) => p.id)));
     // A failed lookup is retried next time, not cached for the server's life.
     this.builtinProviderIds.catch(() => {
       this.builtinProviderIds = undefined;
     });
     return this.builtinProviderIds;
+  }
+
+  /** Built-in model metadata for a compatible endpoint that proxies a known model id. */
+  async getBuiltinModels(provider: string): Promise<ReturnType<ModelRuntime['getModels']>> {
+    return (await this.getBuiltinRuntime()).getModels(provider);
   }
 
   /**

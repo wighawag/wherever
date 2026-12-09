@@ -193,13 +193,52 @@ function writeModelsFile(file: string, parsed: ModelsFile, now: Date): string | 
   return backup;
 }
 
+type ThinkingMetadataModel = { id: string; compat?: unknown; thinkingLevelMap?: unknown };
+
+export const CATALOG_THINKING_METADATA_DISABLE_ENV = 'WHEREVER_DISABLE_CATALOG_THINKING_METADATA';
+
+/** One kill switch for both endpoint writes and the legacy startup migration. */
+export function catalogThinkingMetadataEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !/^(1|true|yes)$/i.test(env[CATALOG_THINKING_METADATA_DISABLE_ENV]?.trim() ?? '');
+}
+
+/**
+ * Fill adaptive-thinking behavior from pi's catalog for exact id matches.
+ * Existing values win, including an explicit forceAdaptiveThinking: false.
+ */
+export function inheritCatalogThinkingMetadata(models: readonly ThinkingMetadataModel[], knownModels: readonly ThinkingMetadataModel[], providerCompat?: unknown): void {
+  if (!catalogThinkingMetadataEnabled()) return;
+  const knownById = new Map(knownModels.map((m) => [m.id, m]));
+  const providerForce = providerCompat && typeof providerCompat === 'object' ? (providerCompat as { forceAdaptiveThinking?: unknown }).forceAdaptiveThinking : undefined;
+  for (const model of models) {
+    const known = knownById.get(model.id);
+    const knownCompat = known?.compat;
+    if (!knownCompat || typeof knownCompat !== 'object' || (knownCompat as { forceAdaptiveThinking?: unknown }).forceAdaptiveThinking !== true) continue;
+    const compat = model.compat && typeof model.compat === 'object' && !Array.isArray(model.compat) ? { ...(model.compat as Record<string, unknown>) } : {};
+    if (compat.forceAdaptiveThinking === undefined && providerForce === undefined) compat.forceAdaptiveThinking = true;
+    if (Object.keys(compat).length > 0) model.compat = compat;
+    if ((compat.forceAdaptiveThinking ?? providerForce) === true && model.thinkingLevelMap === undefined && known.thinkingLevelMap && typeof known.thinkingLevelMap === 'object' && !Array.isArray(known.thinkingLevelMap)) {
+      model.thinkingLevelMap = { ...(known.thinkingLevelMap as Record<string, unknown>) };
+    }
+  }
+}
+
 /**
  * Add (or, with `replace`, update) a custom provider. An update keeps the
  * fields the form does not edit (headers, compat, a configured key, ...).
  * Returns a function that puts the previous file back, for when pi then
  * refuses to load the result.
  */
-export function upsertEndpoint(file: string, input: EndpointInput, opts: { replace?: boolean; now?: Date } = {}): { restore: () => void; replaced: boolean } {
+export function upsertEndpoint(
+  file: string,
+  input: EndpointInput,
+  opts: {
+    replace?: boolean;
+    now?: Date;
+    /** Pi's built-in models, used to keep model-specific request behavior on a proxy. */
+    knownModels?: readonly ThinkingMetadataModel[];
+  } = {},
+): { restore: () => void; replaced: boolean } {
   const parsed = readModelsFile(file);
   const before = parsed.exists ? fs.readFileSync(file) : undefined;
   const existing = Object.hasOwn(parsed.data.providers, input.id) ? parsed.data.providers[input.id] : undefined;
@@ -224,6 +263,12 @@ export function upsertEndpoint(file: string, input: EndpointInput, opts: { repla
     if (input.maxTokens) m.maxTokens = input.maxTokens;
     return m;
   });
+  // A custom provider gets no built-in metadata, even when it proxies the
+  // exact same model. Newer Claude models reject budget-based thinking, so
+  // carry over the adaptive-thinking flag and level map for an exact id
+  // match. Transport-specific compat stays untouched: a gateway need not
+  // support every Anthropic feature.
+  if (input.api === 'anthropic-messages' && catalogThinkingMetadataEnabled()) inheritCatalogThinkingMetadata(entry.models as ThinkingMetadataModel[], opts.knownModels ?? [], entry.compat);
   parsed.data.providers[input.id] = entry;
   writeModelsFile(file, parsed, opts.now ?? new Date());
   return {
@@ -233,6 +278,41 @@ export function upsertEndpoint(file: string, input: EndpointInput, opts: { repla
       else fs.rmSync(file, { force: true });
     },
   };
+}
+
+/**
+ * One-time startup repair for compatible endpoints written before pi's catalog
+ * thinking metadata was inherited. Uses the same backup + atomic write path as
+ * the editor. JSONC, symlinks and read-only files are left untouched.
+ */
+export function repairCatalogThinkingMetadata(file: string, knownModels: readonly ThinkingMetadataModel[]): boolean {
+  if (!catalogThinkingMetadataEnabled()) return false;
+  let parsed: ModelsFile;
+  try {
+    parsed = readModelsFile(file);
+  } catch {
+    return false;
+  }
+  if (!parsed.exists || (parsed.mode & 0o200) === 0) return false;
+  let changed = false;
+  for (const provider of Object.values(parsed.data.providers)) {
+    if (!provider || typeof provider !== 'object' || !Array.isArray(provider.models)) continue;
+    for (const model of provider.models) {
+      if (!model || typeof model !== 'object' || Array.isArray(model) || typeof (model as { id?: unknown }).id !== 'string') continue;
+      const m = model as Record<string, unknown>;
+      if ((m.api ?? provider.api) !== 'anthropic-messages') continue;
+      const before = JSON.stringify(m);
+      inheritCatalogThinkingMetadata([m as ThinkingMetadataModel], knownModels, provider.compat);
+      if (JSON.stringify(m) !== before) changed = true;
+    }
+  }
+  if (!changed) return false;
+  try {
+    writeModelsFile(file, parsed, new Date());
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function removeEndpoint(file: string, id: string, opts: { now?: Date } = {}): void {
