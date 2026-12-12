@@ -1,5 +1,15 @@
 # wherever-dev
 
+## 0.43.0
+
+### Minor Changes
+
+- d59ac59: Subscription quota: a new optional `quota` block in config.json makes the server read Claude (through the claude-max-proxy's `/api/oauth/usage`) and Ollama cloud (`/api/balance`) usage windows every `intervalMinutes` (default 5). The composer shows the open model's subscription beside the context ring (`⛽ 5h 12%→20% · wk 36%→72%`), with the projected percent at reset and reset times in the tooltip. The snapshot is pushed as `quota_update` and served at `GET /quota` for other tools (quota-harvest). See docs/quota.md.
+
+### Patch Changes
+
+- d59ac59: The "✓ Seen" bar above the composer gets a "🕑 Later" button that files the open session's "your turn" under Needs you's Later tab (and "↩ Now" to move it back). In the 🤖 Agents tab, a folder's ⋯ menu now offers "New session here", "Close all in folder" and "Delete all…" instead of only showing the folder path.
+
 ## 0.42.1
 
 ### Patch Changes
