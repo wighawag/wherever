@@ -597,6 +597,8 @@ At start the server logs which file it reads and whether it was found, e.g. `[wh
 - **`shipmates`** (object, optional):
   - `enabled` (boolean, Default: `true`): show [shipmates](#-shipmates-optional-sessions-that-work-together) presence, inbox and spawned sessions. Even when enabled nothing happens until shipmates' own database exists (created by `@shipmates/pi` or the shipmates CLI); wherever never creates it.
 
+- **`quota`** (object, optional): read the usage windows of the subscriptions your models draw on (Claude through the claude-max-proxy, Ollama cloud) every `intervalMinutes` (default 5) and show them in the composer beside the context ring, with where each window is heading at its reset. `subscriptions` maps a name to `{source, endpoint?, secret | secretFile, providers, label?}`. See [docs/quota.md](docs/quota.md).
+
 - **`assistantTelegram`** (object, optional):
   The assistant's Telegram channel (only while `assistantFolder` is set and this server holds the assistant folder lock). See `CONTEXT.md` for the full behaviour.
   - `enabled` (boolean, Default: `false`): turn the channel on.

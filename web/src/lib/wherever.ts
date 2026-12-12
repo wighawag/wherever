@@ -1,6 +1,7 @@
 import {derived, get, writable} from 'svelte/store';
 import {playInvitingBeep} from './core/beep';
 import {answeredNotificationCloser} from './core/notifications';
+import {parseQuotaSnapshot} from './core/quota';
 import {
 	WhereverClient,
 	parseSkillInvocation,
@@ -52,6 +53,7 @@ import {
 	searchCreateRemoteStore,
 	applyAssistantPointer,
 	applyShipmatesUpdate,
+	quotaStore,
 	shipmatesStore,
 } from './session-store';
 
@@ -983,6 +985,10 @@ client.onMessage((msg) => {
 		case 'models_changed':
 			// A provider sign-in/out or a new default model (provider-auth.ts).
 			fetchModels();
+			break;
+
+		case 'quota_update':
+			quotaStore.set(parseQuotaSnapshot(msg));
 			break;
 
 		case 'shipmates_update':

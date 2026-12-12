@@ -107,6 +107,7 @@
 		openNewSessionForm,
 		dismissWaiting,
 		dismissYourTurn,
+		setYourTurnLater,
 	} from '$lib/session-store';
 	import {canDismissWaiting} from '$lib/core/live-sessions';
 	import {onMount, tick} from 'svelte';
@@ -486,6 +487,24 @@
 		if (!listed) return;
 		if (canAckWaiting) dismissWaiting(listed.path).catch(() => {});
 		if (listed.yourTurn) dismissYourTurn(listed.path).catch(() => {});
+	}
+	// "🕑 Later" beside it: file the session's "your turn" under Needs you's
+	// Later tab (still marked, out of the counts), as 🕑 there does; ↩ moves it
+	// back. Only for a "your turn" mark, the one thing Later holds. A waiting
+	// declaration is dismissed with it, so the amber halo stops asking too.
+	let laterState = $derived<'later' | 'now' | null>(
+		ackKind && currentListed?.yourTurn
+			? currentListed.yourTurn.later
+				? 'later'
+				: 'now'
+			: null,
+	);
+	function toggleCurrentLater() {
+		const listed = currentListed;
+		if (!listed?.yourTurn) return;
+		const later = !listed.yourTurn.later;
+		if (later && canAckWaiting) dismissWaiting(listed.path).catch(() => {});
+		setYourTurnLater(listed.path, later).catch(() => {});
 	}
 	let versionsTitle = $derived(
 		appState.serverVersion
@@ -1760,6 +1779,20 @@
 							: 'border-yellow-300/50 hover:bg-yellow-300/20'}"
 						title="Seen: acknowledge it without replying">✓ Seen</button
 					>
+					{#if laterState}
+						<button
+							type="button"
+							onclick={toggleCurrentLater}
+							class="flex-shrink-0 rounded-md border px-2 py-0.5 text-xs font-medium {ackKind ===
+							'waiting'
+								? 'border-amber-400/50 hover:bg-amber-400/20'
+								: 'border-yellow-300/50 hover:bg-yellow-300/20'}"
+							title={laterState === 'later'
+								? 'In Later: move it back to Now'
+								: 'Decide later: move it to the Later tab of Needs you (still open, not counted)'}
+							>{laterState === 'later' ? '↩ Now' : '🕑 Later'}</button
+						>
+					{/if}
 				</div>
 			{/if}
 			<ChatInput

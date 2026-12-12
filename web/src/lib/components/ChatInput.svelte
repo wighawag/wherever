@@ -18,7 +18,8 @@
 	} from '$lib/wherever';
 	import {isStreaming, isReadOnly, activeSessionInfo} from '$lib/wherever';
 	import {getConversationKnobs, enterToSend} from '$lib/wherever';
-	import {getBaseUrl, getToken} from '$lib/session-store';
+	import {getBaseUrl, getToken, quotaStore} from '$lib/session-store';
+	import {quotaChip, quotaForModel} from '$lib/core/quota';
 	import {decideComposeSend} from '$lib/core/compose-send';
 	import {contextRing, sendButtonState} from '$lib/core/composer-controls';
 	import {formatTokens} from './chat-message-helpers';
@@ -258,6 +259,18 @@
 	);
 	const RING_R = 6;
 	const RING_C = 2 * Math.PI * RING_R;
+	// The subscription quota of the open session's model, beside the ring
+	// (core/quota.ts): only when the server reads quotas and the model's provider
+	// is listed under one of its subscriptions.
+	let quota = $derived(
+		searchMode
+			? null
+			: quotaChip(
+					quotaForModel($quotaStore, sessionInfo.model),
+					sessionInfo.model,
+					Date.now(),
+				),
+	);
 
 	let queuedSteers = $derived(searchMode ? 0 : $pendingSteering.length);
 
@@ -1340,7 +1353,7 @@
 	     it is never mistaken for the mic's stop-recording), "Cancel queued (N)"
 	     while steers wait, a transient "Draft saved", and "Drafts (N)" when there
 	     are any. -->
-	{#if ring || buttons.stop || queuedSteers > 0 || drafts.length > 0 || draftSavedFlash}
+	{#if ring || quota || buttons.stop || queuedSteers > 0 || drafts.length > 0 || draftSavedFlash}
 		<div
 			class="mb-1.5 flex min-h-6 items-center justify-between gap-3 px-1 text-[11px] text-brand-text-muted select-none"
 		>
@@ -1379,6 +1392,18 @@
 						</svg>
 						<span>{ring.label}</span>
 					</span>
+				{/if}
+				{#if quota}
+					<span
+						class="truncate whitespace-nowrap tabular-nums {quota.tone ===
+						'high'
+							? 'text-rose-400'
+							: quota.tone === 'warn'
+								? 'text-amber-400'
+								: ''}"
+						title={quota.title}
+						data-testid="quota-chip">⛽ {quota.label}</span
+					>
 				{/if}
 			</div>
 			<div class="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">

@@ -1,4 +1,5 @@
 import type { ShipmatesSnapshot } from './shipmates-service.js';
+import type { QuotaSnapshot } from './quota-service.js';
 import { HistoryMessage, ContextUsageInfo, ToolImage, SkillCommand, ShipmatesDeliveryInfo } from './session-types.js';
 export type { ContextUsageInfo, ToolImage, SkillCommand } from './session-types.js';
 // Type-only, so declaring the restore frames here does not pull the registry's
@@ -398,4 +399,7 @@ export type ServerMessage =
   | { type: 'shipmates_answer_result'; itemId: string; requestId?: string; ok: false; error: string }
   | { type: 'shipmates_undo_result'; batch: string; ok: true }
   | { type: 'shipmates_undo_result'; batch: string; ok: false; error: string }
+  // Server -> every dashboard: the subscription quota readings (quota-service.ts),
+  // on connect and after every poll. Never sent when `quota` is not configured.
+  | ({ type: 'quota_update' } & QuotaSnapshot)
   | { type: 'pong'; timestamp: number };

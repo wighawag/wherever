@@ -196,6 +196,11 @@ Fetch all LLM models currently configured and available in Pi's local ModelRegis
   }
   ```
 
+### `GET /quota`
+The last subscription quota readings ([quota.md](quota.md)): the snapshot `quota_update` carries, for consumers without a socket (quota-harvest).
+* **Auth required:** Yes
+* **Response (200 OK):** `{"quota": {"intervalMinutes": 5, "subscriptions": [{"name": "claude", "label": "Claude", "source": "claude-oauth-usage", "providers": ["etherplay"], "readAt": "...", "paidEnabled": false, "windows": [{"window": "weekly", "usedPercent": 37, "resetsAt": "...", "projectedPercent": 72.5}]}]}}`, or `{"quota": null}` without a `quota` block in config.json.
+
 ### `GET /drafts`
 List every saved draft: messages the user chose to keep instead of sending. Drafts are stored ON THE SERVER (`<state dir>/drafts.json`, i.e. `~/.wherever/drafts.json` unless `WHEREVER_STATE_DIR` or `WHEREVER_CONFIG_DIR` says otherwise — the state dir defaults to the config dir), so a draft written on a phone is there on the laptop and survives the browser clearing its storage. They are global to the server, not scoped to a session: `sessionId`/`cwd` only record where a draft was written, for display.
 * **Auth required:** Yes

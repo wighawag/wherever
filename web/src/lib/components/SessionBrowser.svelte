@@ -82,7 +82,8 @@
 	// searches message CONTENT server-side, not just the names/previews in this
 	// list); the filter box itself is unchanged.
 	// `agents`: the 🤖 Agents tab (core/started-by.ts): the main list's
-	// agent-started sessions, without the new-session controls. Otherwise the
+	// agent-started sessions, without the new-session form (a folder's ⋯ still
+	// offers "New session here", which makes a human session). Otherwise the
 	// main list shows only the human's own sessions.
 	let {
 		readOnly = false,
@@ -93,7 +94,7 @@
 		agents?: boolean;
 		onSearchAll?: (query: string) => void;
 	} = $props();
-	// New sessions are made in the human's main list only.
+	// The new-session form lives in the human's main list only.
 	let canCreate = $derived(!readOnly && !agents);
 	import {
 		joinSession,
@@ -1255,7 +1256,10 @@
 							>
 								{folder.path}
 							</div>
-							{#if canCreate}
+							<!-- Every list but the read-only page: in 🤖 Agents too, where the
+							     menu would otherwise hold only the path. A session made here
+							     is the human's own, so it is listed under 👤 Mine. -->
+							{#if !readOnly}
 								<MenuItem
 									icon="+"
 									onselect={() => openNewSessionPicker(folder.path)}

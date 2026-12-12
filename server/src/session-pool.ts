@@ -144,6 +144,8 @@ export interface WhereverConfig {
   commonFolders?: string[];
   /** Visual identity of THIS server instance in the web dashboard. */
   appearance?: AppearanceConfig;
+  /** Subscription quota readings (quota-service.ts, docs/quota.md); parsed there. */
+  quota?: unknown;
   speech?: {
     apiKey?: string;
     apiUrl?: string;

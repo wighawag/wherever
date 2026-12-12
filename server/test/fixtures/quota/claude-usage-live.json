@@ -1,0 +1,62 @@
+{
+	"five_hour": {
+		"utilization": 5.0,
+		"resets_at": "2026-11-29T17:30:00.412233+00:00",
+		"limit_dollars": null,
+		"used_dollars": null,
+		"remaining_dollars": null,
+		"locked_reason": null
+	},
+	"seven_day": {
+		"utilization": 5.0,
+		"resets_at": "2026-12-03T05:00:00.412251+00:00",
+		"limit_dollars": null,
+		"used_dollars": null,
+		"remaining_dollars": null,
+		"locked_reason": null
+	},
+	"seven_day_oauth_apps": null,
+	"seven_day_opus": null,
+	"seven_day_sonnet": null,
+	"tangelo": null,
+	"iguana_necktie": null,
+	"extra_usage": {
+		"is_enabled": false,
+		"monthly_limit": null,
+		"used_credits": null,
+		"utilization": null
+	},
+	"limits": [
+		{
+			"kind": "session",
+			"group": "session",
+			"percent": 5,
+			"severity": "normal",
+			"resets_at": "2026-11-29T17:30:00.412233+00:00",
+			"scope": null,
+			"is_active": true
+		},
+		{
+			"kind": "weekly_all",
+			"group": "weekly",
+			"percent": 5,
+			"severity": "normal",
+			"resets_at": "2026-12-03T05:00:00.412251+00:00",
+			"scope": null,
+			"is_active": true
+		},
+		{
+			"kind": "weekly_scoped",
+			"group": "weekly",
+			"percent": 2,
+			"severity": "normal",
+			"resets_at": "2026-12-03T05:00:00.412251+00:00",
+			"scope": {"model": {"display_name": "Sonnet"}},
+			"is_active": false
+		}
+	],
+	"spend": {"currency": "USD", "amount": null},
+	"member_dashboard_available": false,
+	"seven_day_breakdown": {"claude_code": 5.0},
+	"weekly_scoped_shares": {"Sonnet": 0.4}
+}

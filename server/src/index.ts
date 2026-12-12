@@ -77,7 +77,8 @@ import { runConfigCommand } from './commands/config.js';
 import { LoginFlows, describeProviders, storeApiKey } from './provider-auth.js';
 import { catalogThinkingMetadataEnabled, EndpointError, listEndpoints, probeEndpointModels, removeEndpoint, upsertEndpoint, validateEndpoint, ENDPOINT_APIS, type EndpointApi } from './model-endpoints.js';
 import { runLoginCommand } from './commands/login.js';
-import { getWhereverConfigPath } from './config-dir.js';
+import { getWhereverConfigDir, getWhereverConfigPath } from './config-dir.js';
+import { parseQuotaConfig, QuotaService } from './quota-service.js';
 import { ShipmatesService, type ShipmatesNotifyOutcome } from './shipmates-service.js';
 import { registerShipmatesHost, WhereverShipmatesHost } from './shipmates-host.js';
 
@@ -1652,6 +1653,25 @@ async function main(): Promise<void> {
       return shipmatesHost.limitsFor(file);
     });
   shipmates.start();
+
+  // Subscription quota (quota-service.ts, docs/quota.md): read on boot and every
+  // `quota.intervalMinutes`, pushed to every dashboard as `quota_update`. Off
+  // (no frames, `GET /quota` answers null) without a `quota` block. Read once
+  // at startup like the other config blocks: a change takes effect on restart.
+  const quotaConfig = parseQuotaConfig(getWhereverConfig().quota);
+  const quota = quotaConfig
+    ? new QuotaService({
+        config: quotaConfig,
+        configDir: getWhereverConfigDir(),
+        onUpdate: (snapshot) => {
+          const frame: ServerMessage = { type: 'quota_update', ...snapshot };
+          for (const c of clients.values()) {
+            if (!c.isCliBridge) sendWS(c.ws, frame);
+          }
+        },
+      })
+    : null;
+  quota?.start();
   // Transcripts of a cascaded delete go only once shipmates says the undo window
   // passed (D24): checked once shipmates is open, then hourly.
   const purgeShipmatesDeletes = () => {
@@ -2182,6 +2202,7 @@ async function main(): Promise<void> {
                           pathname.startsWith('/search') || 
                           pathname.startsWith('/drafts') || 
                           pathname.startsWith('/models') || 
+                          pathname === '/quota' || 
                           pathname.startsWith('/config') || 
                           pathname.startsWith('/check-path') || 
                           pathname.startsWith('/check-remote-repo') || 
@@ -2549,6 +2570,13 @@ async function main(): Promise<void> {
         sort: url.searchParams.get('sort') ?? undefined,
       });
       sendJSON(res, 200, result);
+      return;
+    }
+
+    // The last quota readings (quota-service.ts): what `quota_update` carries,
+    // for consumers without a socket (quota-harvest). Null when not configured.
+    if (pathname === '/quota' && req.method === 'GET') {
+      sendJSON(res, 200, { quota: quota ? quota.snapshot() : null });
       return;
     }
 
@@ -3967,6 +3995,7 @@ async function main(): Promise<void> {
     // The shipmates inbox and presence as they are now; live changes follow as
     // further `shipmates_update` frames. A CLI bridge ignores it (unknown frame).
     sendWS(ws, { type: 'shipmates_update', ...shipmates.snapshot() });
+    if (quota) sendWS(ws, { type: 'quota_update', ...quota.snapshot() });
 
     ws.on('message', async (data, isBinary) => {
       // Binary frames are upload chunks (`upload.v1`), routed BEFORE any

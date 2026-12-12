@@ -3,6 +3,7 @@ import {defaultAppearance, type AppearanceInfo} from '$lib/theme';
 import {adoptTokenFromUrlOnce} from '$lib/core/token-adoption';
 import {searchRequestParams} from '$lib/core/search-request';
 import type {SearchSort} from '$lib/core/search-sort';
+import type {QuotaSnapshot} from '$lib/core/quota';
 import type {TelegramStatus} from '$lib/core/telegram-settings';
 import {
 	emptyShipmatesState,
@@ -1331,6 +1332,12 @@ export function setCurrentSession(sessionId: string | null): void {
  * `shipmates.enabled: false`) hides the inbox entirely.
  */
 export const shipmatesStore = writable<ShipmatesState>(emptyShipmatesState);
+
+/**
+ * The subscription quota readings (`quota_update`, core/quota.ts); null until
+ * the server sends one, and always on a server without a `quota` block.
+ */
+export const quotaStore = writable<QuotaSnapshot | null>(null);
 
 /** Parse and store a received frame; returns the parsed state. */
 export function applyShipmatesUpdate(frame: unknown): ShipmatesState {
