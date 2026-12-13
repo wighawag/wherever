@@ -277,6 +277,31 @@ describe('shipmates spawn and stop through the session pool', () => {
     await until(() => sentToModel().includes('please review PR 12'));
   }, 60_000);
 
+  it('a session it unloads is marked as reloaded for its mail, so a sender is told wherever starts it (shipmates D46)', async () => {
+    const { pool, host } = setup();
+    const sender = await settledSession(pool);
+    const file = await settledSession(pool);
+    expect(shipmates.resumer(file)).toBeNull();
+    await pool.destroySession(file, 'idle timeout');
+    expect(shipmates.resumer(file)).toMatchObject({ name: 'wherever', live: true });
+
+    // The sender's real session_tell reads the mark in its delivery line.
+    fake.queue({ kind: 'tool-call', toolName: 'session_tell', input: { target: file, text: 'mark check' } });
+    await pool.sendUserMessage(sender, 'tell it');
+    await until(() => sentToModel().includes('wherever unloaded it and is running'));
+
+    // A restarted host marks every session it would reload again, on its first change.
+    shipmates.clearResumer(file);
+    const again = new WhereverShipmatesHost({ pool, stateDir: (host as any).opts.stateDir, shipmates: () => shipmates, log: { log() {}, warn() {}, error() {} } });
+    again.wakeEvicted();
+    expect(shipmates.resumer(file)).toMatchObject({ name: 'wherever', live: true });
+    await until(() => pool.getSession(file)); // "mark check" was pending: it loads it
+
+    // Forgetting it (its transcript gone for good) clears the mark.
+    again.forget(file);
+    expect(shipmates.resumer(file)).toBeNull();
+  }, 60_000);
+
   it('what was already pending at unload, held on purpose, does not wake it; a newer message does', async () => {
     const { pool, host } = setup();
     const sender = await newSession(pool);

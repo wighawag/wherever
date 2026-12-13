@@ -36,6 +36,9 @@ import type { SessionRunLimits } from './session-pool.js';
  *   (its D40: `setting(file)`, kept across the unload), for children too.
  *   Never a session another process has open (a terminal pi), and at most
  *   `MAX_CONCURRENT_WAKES` loads at a time (a restart with a full mailbox).
+ *   Each such session is marked in shipmates' database (its D46 `markResumer`),
+ *   so a sender's `session_tell` result says wherever loads it again, instead
+ *   of "only when someone resumes it".
  */
 
 /**
@@ -77,6 +80,8 @@ export interface ShipmatesHostPool {
 }
 
 export const SHIPMATES_CHILDREN_FILE = 'shipmates-children.json';
+/** The name senders read in shipmates' delivery line (its D46 `resumer`). */
+export const RESUMER_NAME = 'wherever';
 /** The server sessions the pool unloaded, with what their presence said then. */
 export const SHIPMATES_UNLOADED_FILE = 'shipmates-unloaded.json';
 /** Loads in flight at once; the rest follow as each finishes. */
@@ -111,6 +116,8 @@ export class WhereverShipmatesHost implements ShipmatesHost {
   private wakeDeferred = false;
   /** When a load last failed, so a session that cannot load is retried slowly, not on every change. */
   private readonly failedAt = new Map<string, number>();
+  /** Connections this host has refreshed its marks on (D46). */
+  private readonly markedFor = new WeakSet<Shipmates>();
   private readonly log: Pick<Console, 'log' | 'warn' | 'error'>;
 
   constructor(private readonly opts: WhereverShipmatesHostOptions) {
@@ -130,6 +137,7 @@ export class WhereverShipmatesHost implements ShipmatesHost {
     const sessionFile = r.tracked.sessionFile;
     this.children.set(sessionFile, { owner: req.owner, folder: req.folder, at: Date.now() });
     this.save();
+    this.markResumer(sessionFile);
     this.log.log(`[wherever] shipmates: spawned ${sessionFile} for ${req.owner} (${req.spawnId})`);
     try {
       this.opts.onSpawned?.(sessionFile, req);
@@ -184,6 +192,9 @@ export class WhereverShipmatesHost implements ShipmatesHost {
       const held = k.pendingFor(sessionFile).map((m) => m.id);
       this.unloaded.set(sessionFile, { at: k.now(), held, ...(p?.cwd ? { folder: p.cwd } : {}) });
       this.saveUnloaded();
+      // shipmates D46: say in its database that this server loads it again for
+      // its mail, so a sender can tell it from a terminal pi that exited.
+      k.markResumer(sessionFile, { name: RESUMER_NAME });
     } catch (err) {
       this.log.warn(`[wherever] shipmates: could not record the unload of ${sessionFile}: ${(err as Error).message}`);
     }
@@ -200,6 +211,7 @@ export class WhereverShipmatesHost implements ShipmatesHost {
   wakeEvicted(): void {
     const k = this.opts.shipmates();
     if (!k) return;
+    this.markAll(k);
     const recipients = pendingRecipients(k);
     const candidates = new Set<string>([...this.children.keys(), ...this.unloaded.keys()]);
     let dropped = false;
@@ -209,7 +221,10 @@ export class WhereverShipmatesHost implements ShipmatesHost {
       const failed = this.failedAt.get(file);
       if (failed !== undefined && Date.now() - failed < WAKE_RETRY_MS) continue;
       if (!fs.existsSync(file)) {
-        if (this.unloaded.delete(file)) dropped = true;
+        if (this.unloaded.delete(file)) {
+          dropped = true;
+          if (!this.children.has(file)) this.clearResumer(file);
+        }
         continue;
       }
       const child = this.children.get(file);
@@ -281,6 +296,40 @@ export class WhereverShipmatesHost implements ShipmatesHost {
   forget(sessionFile: string): void {
     if (this.children.delete(sessionFile)) this.save();
     if (this.unloaded.delete(sessionFile)) this.saveUnloaded();
+    this.clearResumer(sessionFile);
+  }
+
+  /**
+   * shipmates D46: mark, once per connection, every session this server would
+   * load again (its children and the sessions it unloaded), so the marks carry
+   * THIS process's identity: after a restart they would otherwise name the old
+   * server, and senders would read wherever as down. Done on the first change
+   * of a connection, since the host is built before ShipmatesService opens it.
+   */
+  private markAll(k: Shipmates): void {
+    if (this.markedFor.has(k)) return;
+    this.markedFor.add(k);
+    for (const file of new Set([...this.children.keys(), ...this.unloaded.keys()])) {
+      if (fs.existsSync(file)) this.markResumer(file);
+      else this.clearResumer(file); // a transcript gone while the server was down
+    }
+  }
+
+  /** Never throws: a mark only informs senders. */
+  private markResumer(sessionFile: string): void {
+    try {
+      this.opts.shipmates()?.markResumer(sessionFile, { name: RESUMER_NAME });
+    } catch (err) {
+      this.log.warn(`[wherever] shipmates: could not mark ${sessionFile} as reloaded for its mail: ${(err as Error).message}`);
+    }
+  }
+
+  private clearResumer(sessionFile: string): void {
+    try {
+      this.opts.shipmates()?.clearResumer(sessionFile);
+    } catch (err) {
+      this.log.warn(`[wherever] shipmates: could not clear the mark of ${sessionFile}: ${(err as Error).message}`);
+    }
   }
 
   private file(): string {

@@ -3464,6 +3464,8 @@ async function main(): Promise<void> {
         yourTurn.forget(resolved);
         waitingDismissedStore.forget([resolved]);
         adoptedStore.forget(resolved);
+        // Its shipmates reload mark (D46) too, or a sender would read that wherever loads it again.
+        shipmatesHost.forget(resolved);
 
         // Tell all connected clients the list changed. Throttled: deleting a
         // whole folder fires one DELETE per session in parallel, and each one
