@@ -29,7 +29,7 @@
   pnpm ? pkgs.pnpm_10,
   # The dependency-set hash. Overridable so a consumer tracking an unreleased
   # rev can supply its own without patching this file.
-  pnpmDepsHash ? "sha256-WhxOyOQ6OQtIX85NC7pj6NBYJtWvsczLAFFXfcGHScM=",
+  pnpmDepsHash ? "sha256-op9+pyiDKj2Zrf748/QqrypFzT6M+76788z7LbqmKAc=",
   # Build id surfaced by the dashboard and the `connected` WS message. A flake
   # passes the git rev; a bare `import` gets the package version.
   buildVersion ? null,
