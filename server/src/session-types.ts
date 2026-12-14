@@ -21,6 +21,17 @@ export interface ContextUsageInfo {
   percent: number | null;
 }
 
+/**
+ * A live session's thinking level and the levels its current model accepts
+ * (pi's `getAvailableThinkingLevels()`, so `['off']` for a model without
+ * reasoning). Only server sessions report it: the server does not run a CLI
+ * session's agent.
+ */
+export interface ThinkingInfo {
+  level: string;
+  levels: string[];
+}
+
 export interface SessionInfo {
   sessionId: string;
   sessionFile: string;

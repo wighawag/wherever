@@ -1384,6 +1384,10 @@ export function changeModel(model: string) {
 	client.changeModel(model);
 }
 
+export function changeThinkingLevel(level: string) {
+	client.changeThinkingLevel(level);
+}
+
 // --- Restoring a missing working folder ------------------------------------
 //
 // RESTORE = make the missing FOLDER exist again (clone it back, or create it).
@@ -1455,6 +1459,9 @@ export const activeSessionInfo = derived(piState, ($s) => ({
 	model: $s.activeModel,
 	sessionId: $s.sessionId,
 }));
+// The open session's thinking level and the levels its model accepts (null for
+// a CLI session or before the live agent exists).
+export const activeThinking = derived(piState, ($s) => $s.activeThinking);
 export const contextUsage = derived(piState, ($s) => $s.contextUsage);
 export const isCreatingSession = derived(piState, ($s) => $s.creatingSession);
 export const isLoadingSession = derived(piState, ($s) => $s.loadingSession);

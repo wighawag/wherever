@@ -4,7 +4,8 @@
  * its Beep, context and versions lines. Rendered by `ChatSessionMenu.svelte`.
  *
  * Sections, in order:
- * - session actions (no title): Model, Star / Unstar, Rename, Copy link, Open in
+ * - session actions (no title): Model, Thinking (when the model accepts more
+ *   than one level), Star / Unstar, Rename, Copy link, Open in
  *   new tab (desktop), Close / Reopen (not read-only), Reset the assistant (when
  *   viewing it); Search the web is the top bar's 🔍, not here;
  * - "This chat": Beep when done (tri-state, only on a drivable session) and
@@ -22,6 +23,7 @@
 
 export type ChatMenuItem =
 	| 'model'
+	| 'thinking'
 	| 'star'
 	| 'rename'
 	| 'copy-link'
@@ -56,6 +58,8 @@ export interface ChatMenuInput {
 	desktop: boolean;
 	/** The session reports a model (the Model item; pickable or text). */
 	hasModel: boolean;
+	/** The session's model accepts more than one thinking level (the Thinking item). */
+	hasThinking?: boolean;
 	/** The open session is the assistant's current one, connected (↺ Reset). */
 	viewingAssistant: boolean;
 	/** Context usage is known (the context line). */
@@ -75,6 +79,7 @@ export function chatMenuSections(input: ChatMenuInput): ChatMenuSection[] {
 
 	const session: ChatMenuItem[] = [];
 	if (input.hasModel) session.push('model');
+	if (input.hasThinking) session.push('thinking');
 	session.push('star');
 	if (!input.readOnly) session.push('rename');
 	session.push('copy-link');

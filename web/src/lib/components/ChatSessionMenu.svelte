@@ -8,6 +8,10 @@
 
 	- Model: the current model; opens the model list in place (`changeModel`).
 	  Text only on a read-only session or without a model list.
+	- Thinking: the session's thinking level; opens the levels its model accepts
+	  in place (`changeThinkingLevel`). Only when it accepts more than one
+	  (server sessions; a CLI session sets it in the terminal). Text only on a
+	  read-only session.
 	- Star / Unstar (`setSessionStarred`), Rename (the shared `RenamePrompt`,
 	  `renameSession`, its refusals shown in place), Copy link (the row menu's
 	  `sessionLinkUrl` + `copyText`), Open in new tab (desktop), Close / Reopen
@@ -55,9 +59,11 @@
 	import {formatTokens} from './chat-message-helpers';
 	import {
 		activeSessionInfo,
+		activeThinking,
 		beepEnabled,
 		beepSessionOverride,
 		changeModel,
+		changeThinkingLevel,
 		conversationMode,
 		conversationModeSessionOverride,
 		enterToSend,
@@ -98,6 +104,7 @@
 	// Popover (desktop) or sheet (phone): read when the menu opens.
 	let desktop = $state(isWide());
 	let modelsOpen = $state(false);
+	let thinkingOpen = $state(false);
 	let voiceOpen = $state(false);
 	let renaming = $state(false);
 
@@ -108,6 +115,8 @@
 	let closed = $derived(!!listed?.closed);
 	let models = $derived($availableModels.models);
 	let modelPickable = $derived(models.length > 0 && !readOnly);
+	let thinking = $derived($activeThinking);
+	let hasThinking = $derived(!!thinking && thinking.levels.length > 1);
 	let contextText = $derived(
 		contextMenuText($piState.contextUsage, formatTokens),
 	);
@@ -131,6 +140,7 @@
 			closed,
 			desktop,
 			hasModel: !!sessionInfo.model,
+			hasThinking,
 			viewingAssistant,
 			hasContext: !!contextText,
 		}),
@@ -178,6 +188,7 @@
 		clearTimeout(copyTimer);
 		copyState = 'idle';
 		modelsOpen = false;
+		thinkingOpen = false;
 		voiceOpen = false;
 	}
 
@@ -267,6 +278,38 @@
 							<span class="truncate text-xs" title={sessionInfo.model}
 								>{modelMenuLabel(sessionInfo.model ?? '', models)}</span
 							>
+						</div>
+					{/if}
+				{:else if item === 'thinking' && thinking}
+					{#if !readOnly}
+						<MenuItem
+							icon="🧠"
+							keepOpen
+							hint="{thinking.level} {thinkingOpen ? '▾' : '›'}"
+							title="Change how much the model thinks before answering"
+							onselect={() => (thinkingOpen = !thinkingOpen)}>Thinking</MenuItem
+						>
+						{#if thinkingOpen}
+							<div class="pl-4">
+								{#each thinking.levels as level (level)}
+									<MenuItem
+										icon={level === thinking.level ? '✓' : ' '}
+										keepOpen
+										onselect={() => {
+											if (level !== thinking?.level) changeThinkingLevel(level);
+										}}>{level}</MenuItem
+									>
+								{/each}
+							</div>
+						{/if}
+					{:else}
+						<div
+							class="flex items-center gap-2 px-4 py-2 text-brand-text-muted md:px-3"
+						>
+							<span class="w-4 shrink-0 text-center" aria-hidden="true">🧠</span
+							>
+							<span class="flex-1">Thinking</span>
+							<span class="truncate text-xs">{thinking.level}</span>
 						</div>
 					{/if}
 				{:else if item === 'star'}

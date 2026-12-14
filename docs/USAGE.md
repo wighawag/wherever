@@ -430,10 +430,21 @@ Streamed deltas (`message_update`, `thinking_update`, `tool_update`) are COALESC
   "sessionId": "abc123xyz"
 }
 
-// Change model
+// Change model (answered by model_changed, which carries `thinking`:
+// {level, levels} after the switch, for server sessions)
 {
   "type": "model_change",
   "model": "anthropic:claude-3-5-sonnet"
+}
+
+// Change the thinking level (server sessions; pi clamps it to what the model
+// accepts). Every viewer gets thinking_changed {sessionId, thinking: {level, levels}}
+// when the level moves; a no-op is answered to the sender only. `thinking: null`
+// means a terminal pi took the session over (its level is set there).
+// session_created / session_ready carry the same `thinking`.
+{
+  "type": "thinking_change",
+  "level": "high"
 }
 
 // Send file upload via Base64 over WebSocket (Bypasses CORS/SSL warning blocks).

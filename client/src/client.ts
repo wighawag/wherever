@@ -276,6 +276,7 @@ const defaultState: WhereverState = {
 	activeSessionFile: null,
 	activeCwd: null,
 	activeModel: null,
+	activeThinking: null,
 	hideThinking: false,
 	hideTools: false,
 	historyTotalCount: 0,
@@ -1899,6 +1900,7 @@ export class WhereverClient {
           activeSessionFile: msg.sessionFile,
           activeCwd: msg.cwd,
           activeModel: msg.model,
+          activeThinking: msg.thinking ?? null,
           // Stamp the server that delivered this session (ADR 0013).
           serverKey: this.socketServerKey,
           // Its message_history follows; until then the paging state in the
@@ -1968,6 +1970,7 @@ export class WhereverClient {
             ...s,
             agentPending: false,
             activeModel: msg.model ?? s.activeModel,
+            activeThinking: msg.thinking ?? s.activeThinking,
             isStreaming: msg.isStreaming ?? s.isStreaming,
             contextUsage: msg.contextUsage ?? s.contextUsage,
           };
@@ -2050,6 +2053,7 @@ export class WhereverClient {
               activeSessionFile: null,
               activeCwd: null,
               activeModel: null,
+              activeThinking: null,
               loadingSession: false,
               agentPending: false,
               folderMissing: null,
@@ -2288,6 +2292,7 @@ export class WhereverClient {
           activeSessionFile: null,
           activeCwd: null,
           activeModel: null,
+          activeThinking: null,
           creatingSession: false,
           loadingSession: false,
           agentPending: false,
@@ -2387,7 +2392,17 @@ export class WhereverClient {
         this.stateStore.update((s: WhereverState) => ({
           ...s,
           activeModel: msg.model,
+          // undefined (older server, CLI model_select): keep what we had.
+          activeThinking: msg.thinking === undefined ? s.activeThinking : msg.thinking,
         }));
+        break;
+
+      case 'thinking_changed':
+        this.stateStore.update((s: WhereverState) =>
+          msg.sessionId && s.sessionId && msg.sessionId !== s.sessionId
+            ? s
+            : {...s, activeThinking: msg.thinking ?? null},
+        );
         break;
     }
   }
@@ -3122,6 +3137,7 @@ export class WhereverClient {
       activeSessionFile: snapshot.sessionFile,
       activeCwd: snapshot.cwd,
       activeModel: snapshot.model,
+      activeThinking: null,
       messages,
       historyTotalCount: snapshot.historyTotalCount ?? messages.length,
       historyOffset: snapshot.historyOffset ?? 0,
@@ -3148,6 +3164,7 @@ export class WhereverClient {
       activeSessionFile: null,
       activeCwd: null,
       activeModel: null,
+      activeThinking: null,
       historyTotalCount: 0,
       historyOffset: 0,
       historyAuthoritative: false,
@@ -3251,6 +3268,7 @@ export class WhereverClient {
       activeSessionFile: null,
       activeCwd: null,
       activeModel: null,
+      activeThinking: null,
       readOnly: false,
       folderConflict: null,
       folderMissing: null,
@@ -3372,6 +3390,7 @@ export class WhereverClient {
       activeSessionFile: null,
       activeCwd: null,
       activeModel: null,
+      activeThinking: null,
       readOnly: false,
       folderMissing: null,
       assistantRetired: false,
@@ -3553,6 +3572,11 @@ export class WhereverClient {
 
   public changeModel(model: string) {
     this.send({type: 'model_change', model});
+  }
+
+  /** Set the open session's thinking level (server sessions only). */
+  public changeThinkingLevel(level: string) {
+    this.send({type: 'thinking_change', level});
   }
 
   public setConfig(updates: Partial<WhereverClientConfig>) {

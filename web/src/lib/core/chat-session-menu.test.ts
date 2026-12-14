@@ -85,6 +85,11 @@ describe('chatMenuSections', () => {
 
 	it('no Model item without a model; no context line without usage', () => {
 		expect(itemsOf({hasModel: false}).session).not.toContain('model');
+		expect(itemsOf({}).session).not.toContain('thinking');
+		expect(itemsOf({hasThinking: true}).session?.slice(0, 2)).toEqual([
+			'model',
+			'thinking',
+		]);
 		expect(itemsOf({hasContext: false}).details).toEqual(['versions']);
 	});
 

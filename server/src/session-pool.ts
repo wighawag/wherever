@@ -1042,7 +1042,8 @@ import { createHumanInputMarker, humanInputChannel, willReachInputEvent, type Hu
 import type { AgentSession, AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { Model, Api, ImageContent } from '@earendil-works/pi-ai';
 import type { SessionMessageEntry, SessionEntry } from '@earendil-works/pi-coding-agent';
-import type { SessionInfo, HistoryMessage, FolderWithSessions, ModelInfo, FolderSessionInfo, ContextUsageInfo, SkillCommand } from './session-types.js';
+import { JOB_THINKING_LEVELS, type JobThinkingLevel } from './assistant-schedule.js';
+import type { SessionInfo, HistoryMessage, FolderWithSessions, ModelInfo, FolderSessionInfo, ContextUsageInfo, SkillCommand, ThinkingInfo } from './session-types.js';
 import type { WebSocket } from 'ws';
 
 /**
@@ -3379,6 +3380,43 @@ export class SessionPool {
     }
   }
 
+  /**
+   * The session's thinking level and the levels its current model accepts.
+   * null for a CLI session (its agent runs in the terminal, which has its own
+   * switcher), a session mid-/reload, or an unknown one.
+   */
+  getThinking(sessionFileOrId: string): ThinkingInfo | null {
+    const tracked = this.getSession(sessionFileOrId);
+    if (!tracked || tracked.type !== 'server' || tracked.reloading) return null;
+    try {
+      return {
+        level: tracked.agentSession.thinkingLevel,
+        levels: tracked.agentSession.getAvailableThinkingLevels(),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Set the session's thinking level. pi clamps it to what the model accepts
+   * and records it in the transcript, so a reopened session keeps it. Returns
+   * the resulting level and accepted levels.
+   */
+  changeThinkingLevel(sessionFileOrId: string, level: string): { error?: string; thinking?: ThinkingInfo } {
+    const tracked = this.getSession(sessionFileOrId);
+    if (!tracked) return { error: 'Session not found' };
+    if (tracked.type !== 'server') return { error: 'The thinking level of a terminal session is set in the terminal' };
+    if (tracked.reloading) return { error: RELOADING_REFUSAL };
+    if (!(JOB_THINKING_LEVELS as readonly string[]).includes(level)) return { error: `Invalid thinking level: ${level}` };
+    try {
+      tracked.agentSession.setThinkingLevel(level as JobThinkingLevel);
+    } catch (err) {
+      return { error: (err as Error).message };
+    }
+    return { thinking: this.getThinking(sessionFileOrId) ?? undefined };
+  }
+
   isStreaming(sessionFileOrId: string): boolean {
     const tracked = this.getSession(sessionFileOrId);
     if (!tracked) return false;
@@ -3673,6 +3711,9 @@ export class SessionPool {
           } as any);
         }
         this.emitEvent(sessionFile, { type: 'agent_end' } as any);
+        // The rebuilt server agent owns the thinking level again: tell the
+        // viewers, whose menu hid it while the terminal held the session.
+        this.emitEvent(sessionFile, { type: 'thinking_level_changed', level: result.tracked.type === 'server' ? result.tracked.agentSession.thinkingLevel : 'off' } as AgentSessionEvent);
       }
     }
   }

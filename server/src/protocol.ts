@@ -1,7 +1,7 @@
 import type { ShipmatesSnapshot } from './shipmates-service.js';
 import type { QuotaSnapshot } from './quota-service.js';
-import { HistoryMessage, ContextUsageInfo, ToolImage, SkillCommand, ShipmatesDeliveryInfo } from './session-types.js';
-export type { ContextUsageInfo, ToolImage, SkillCommand } from './session-types.js';
+import { HistoryMessage, ContextUsageInfo, ToolImage, SkillCommand, ShipmatesDeliveryInfo, ThinkingInfo } from './session-types.js';
+export type { ContextUsageInfo, ToolImage, SkillCommand, ThinkingInfo } from './session-types.js';
 // Type-only, so declaring the restore frames here does not pull the registry's
 // node:child_process/node:fs surface into anything that merely parses protocol.
 import type { RestoreJobKind, RestoreJobSnapshot, RestoreRejectionReason } from './restore-jobs.js';
@@ -114,6 +114,9 @@ export type ClientMessage =
   // may be the one that is gone). A directory the job created is removed with it.
   | { type: 'restore_cancel'; targetPath: string }
   | { type: 'model_change'; model: string }
+  // Client -> server: set the open session's thinking level (server sessions
+  // only; pi clamps it to what the model accepts). Answered by thinking_changed.
+  | { type: 'thinking_change'; level: string }
   | { type: 'file_upload'; uploadId: string; sessionId: string; filename: string; data: string }
   // Resumable chunked uploads (`upload.v1`, docs/adr/0012). The bytes travel as
   // BINARY chunk frames `[u8 kind=1][u8 version=1][u8 idLen][uploadId ascii]
@@ -228,13 +231,13 @@ export type ServerMessage =
   // bash_sudo_cancel carrying the same promptId. `command` is the sudo command
   // line WITHOUT any password, safe to display.
   | { type: 'bash_sudo_prompt'; sessionId: string; promptId: string; command: string }
-  | { type: 'session_created'; sessionId: string; sessionFile: string; cwd: string; model: string; isStreaming?: boolean; readOnly?: boolean; contextUsage?: ContextUsageInfo | null; pending?: boolean; folderConflict?: boolean; folderMissing?: boolean; assistantRetired?: boolean }
+  | { type: 'session_created'; sessionId: string; sessionFile: string; cwd: string; model: string; isStreaming?: boolean; readOnly?: boolean; contextUsage?: ContextUsageInfo | null; pending?: boolean; folderConflict?: boolean; folderMissing?: boolean; assistantRetired?: boolean; thinking?: ThinkingInfo | null }
   // Sent after a `pending` session_created once the live agent has finished
   // building (createAgentSession). Until it arrives, the UI can render the
   // conversation (from message_history) but must keep the composer disabled:
   // reading is instant, sending needs the live agent. May carry a refreshed
   // model/isStreaming/contextUsage now that the real agent exists.
-  | { type: 'session_ready'; sessionId: string; sessionFile: string; model?: string; isStreaming?: boolean; contextUsage?: ContextUsageInfo | null }
+  | { type: 'session_ready'; sessionId: string; sessionFile: string; model?: string; isStreaming?: boolean; contextUsage?: ContextUsageInfo | null; thinking?: ThinkingInfo | null }
   // Server -> every client of the session: a `/reload` was accepted and the live
   // agent is being rebuilt. The client blocks the composer (agentPending) until
   // the session_ready (or session_error) that ends the reload, exactly like a
@@ -337,7 +340,13 @@ export type ServerMessage =
   | { type: 'cli_takeover_interrupted'; sessionId: string; toolCall: boolean }
   | { type: 'message_history'; sessionId: string; messages: HistoryMessage[]; totalCount?: number; offset?: number }
   | { type: 'message_history_prepend'; sessionId: string; messages: HistoryMessage[]; offset: number }
-  | { type: 'model_changed'; sessionId: string; model: string }
+  // `thinking`: the level and accepted levels after the switch (a model change
+  // can clamp the level and changes what is accepted); absent for CLI sessions.
+  | { type: 'model_changed'; sessionId: string; model: string; thinking?: ThinkingInfo | null }
+  // Server -> every client of the session: its thinking level changed (from the
+  // menu, or clamped by pi). null: no longer settable here (a terminal pi took
+  // the session over).
+  | { type: 'thinking_changed'; sessionId: string; thinking: ThinkingInfo | null }
   | { type: 'file_uploaded'; uploadId: string; sessionId: string; filename: string; savedPath: string }
   | { type: 'file_upload_error'; uploadId: string; sessionId: string; error: string }
   // Chunked uploads: the bytes the server has durably staged for `uploadId`. The

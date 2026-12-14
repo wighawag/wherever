@@ -113,6 +113,7 @@
 	import {onMount, tick} from 'svelte';
 	import {version} from '$app/environment';
 	import {url} from '$lib/core/utils/web/path';
+	import {syncFaviconBadge} from '$lib/core/favicon-badge';
 	import {
 		decideHashJoin,
 		isSearchActive,
@@ -645,16 +646,7 @@
 	let shipmatesBadge = $derived(
 		$shipmatesStore.available ? inboxBadge($shipmatesStore.inbox) : null,
 	);
-	// The same count in the tab title and on the installed app's icon, so a
-	// question is visible from another tab or the home screen. Needs no
-	// assistant: it comes from `shipmates_update` alone.
 	let shipmatesCount = $derived(inboxCount($shipmatesStore));
-	$effect(() => {
-		syncAppBadge(
-			typeof navigator === 'undefined' ? undefined : navigator,
-			shipmatesCount,
-		);
-	});
 	$effect(() => {
 		// The server lost shipmates (or a reconnect to one without it): leave the panel.
 		if (sessionView === 'inbox' && !needsYouAvailable) sessionView = 'main';
@@ -682,6 +674,22 @@
 		]),
 	);
 	let yourTurnCount = $derived(yourTurnAll.filter((r) => !r.later).length);
+	// Needs you's Now count (open questions plus your-turn sessions) outside the
+	// page: in the tab title, as a red dot on the tab icon (core/favicon-badge.ts)
+	// and on the installed app's icon, so it shows from another tab or the home
+	// screen. Needs no assistant.
+	let needsYouCount = $derived(shipmatesCount + yourTurnCount);
+	$effect(() => {
+		syncAppBadge(
+			typeof navigator === 'undefined' ? undefined : navigator,
+			needsYouCount,
+		);
+		void syncFaviconBadge(
+			typeof document === 'undefined' ? undefined : document,
+			url('/pwa/favicon-192.png'),
+			needsYouCount,
+		);
+	});
 	let anyStarred = $derived(
 		[...$sessionFolders.folders, ...$readOnlySessionFolders.folders].some((f) =>
 			f.sessions.some((x) => x.starred && !x.closed),
@@ -842,7 +850,7 @@
 <Head
 	title={titleWithInboxCount(
 		appearanceLabel ? `Wherever · ${appearanceLabel}` : 'Wherever',
-		shipmatesCount,
+		needsYouCount,
 	)}
 	description="Create & maintain apps from wherever"
 />

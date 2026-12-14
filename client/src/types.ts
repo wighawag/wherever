@@ -292,6 +292,10 @@ export interface WhereverState {
 	activeSessionFile: string | null;
 	activeCwd: string | null;
 	activeModel: string | null;
+	// The active session's thinking level and the levels its model accepts
+	// (server `ThinkingInfo`). null for a CLI session, before the live agent
+	// exists, or with no session.
+	activeThinking: ThinkingInfo | null;
 	hideThinking: boolean;
 	hideTools: boolean;
 	// Tail-first history pagination. `historyTotalCount` is the total number of
@@ -363,6 +367,12 @@ export interface HydrationRejectedMessage {
 export interface SkillCommand {
 	name: string;
 	description?: string;
+}
+
+/** A session's thinking level and the levels its model accepts. */
+export interface ThinkingInfo {
+	level: string;
+	levels: string[];
 }
 
 export interface ContextUsage {

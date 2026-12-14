@@ -2088,6 +2088,12 @@ async function main(): Promise<void> {
         }
         break;
       }
+      case 'thinking_level_changed': {
+        // pi changed the level: the menu's choice, or a clamp on a model switch.
+        const thinking = sessionPool.getThinking(sessionFile);
+        if (thinking) msg = { type: 'thinking_changed', sessionId, thinking };
+        break;
+      }
       case 'context_usage' as any: {
         // Emitted by the CLI bridge for CLI sessions (server sessions use the
         // broadcastContextUsage path below). The snapshot is already cached.
@@ -3335,6 +3341,7 @@ async function main(): Promise<void> {
               type: 'model_changed',
               sessionId: tracked.sessionId,
               model,
+              thinking: sessionPool.getThinking(sessionId),
             };
             for (const cid of tracked.clients) {
               const c = clients.get(cid);
@@ -4745,6 +4752,9 @@ async function handleWSMessage(
         for (const c of clients.values()) {
           if (c.sessionId === msg.sessionFile && !c.isCliBridge) {
             sendWS(c.ws, msgToWeb);
+            // The terminal owns the thinking level now: hide the menu's picker
+            // (a viewer already on this session ignores the session_created).
+            sendWS(c.ws, { type: 'thinking_changed', sessionId: sId, thinking: null });
             const history = await pool.getSessionHistoryWindow(msg.sessionFile, INITIAL_HISTORY_LIMIT);
             sendWS(c.ws, {
               type: 'message_history',
@@ -4908,6 +4918,7 @@ async function handleWSMessage(
         folderMissing,
         ...(retired ? { assistantRetired: true } : {}),
         contextUsage: meta.resident ? (pool.getContextUsage(meta.sessionFile) ?? null) : null,
+        thinking: meta.resident ? pool.getThinking(meta.sessionFile) : null,
         // A resident session mid-/reload has no usable agent yet: paint it as
         // pending; the reload's own session_ready (sent to every viewer, this
         // one included once attached below) ends it.
@@ -4956,6 +4967,7 @@ async function handleWSMessage(
           model: meta.model,
           isStreaming: pool.isStreaming(meta.sessionFile),
           contextUsage: pool.getContextUsage(meta.sessionFile) ?? null,
+          thinking: pool.getThinking(meta.sessionFile),
         });
         // Snapshot pi's pending steer queue for the attaching client. Attaching
         // mid-stream (a reload, a second device) otherwise shows nothing queued:
@@ -5033,6 +5045,7 @@ async function handleWSMessage(
           model: result.tracked.model,
           isStreaming: pool.isStreaming(result.tracked.sessionFile),
           contextUsage: pool.getContextUsage(result.tracked.sessionFile) ?? null,
+          thinking: pool.getThinking(result.tracked.sessionFile),
         });
         // A cold build starts with an empty queue, but the session may have been
         // taken over by another client mid-build; send the authoritative snapshot
@@ -5178,6 +5191,7 @@ async function handleWSMessage(
         readOnly: client.readOnly,
         folderConflict: folderOccupied,
         ...(retired ? { assistantRetired: true } : {}),
+        thinking: pool.getThinking(result.tracked.sessionFile),
       });
 
       sendWS(client.ws, {
@@ -5551,6 +5565,7 @@ async function handleWSMessage(
         model: pool.getSession(sessionFile)?.model,
         isStreaming: pool.isStreaming(sessionFile),
         contextUsage: pool.getContextUsage(sessionFile) ?? null,
+        thinking: pool.getThinking(sessionFile),
       });
       tellViewers({
         type: 'session_notice',
@@ -5581,7 +5596,7 @@ async function handleWSMessage(
     }
 
     case 'model_change': {
-      if (!client.sessionId) return;
+      if (!client.sessionId || client.readOnly) return;
       if (pool.isReloading(client.sessionId)) {
         // A notice, not session_error: the latter would clear the reload's
         // composer block on this client before the rebuilt agent is ready.
@@ -5595,12 +5610,34 @@ async function handleWSMessage(
       } else {
         const tracked = pool.getSession(client.sessionId);
         const sId = tracked?.sessionId || '';
-        const modelChangedMsg: ServerMessage = { type: 'model_changed', sessionId: sId, model: msg.model };
+        const modelChangedMsg: ServerMessage = { type: 'model_changed', sessionId: sId, model: msg.model, thinking: pool.getThinking(client.sessionId) };
         for (const c of clients.values()) {
           if (c.sessionId === client.sessionId) {
             sendWS(c.ws, modelChangedMsg);
           }
         }
+      }
+      break;
+    }
+
+    case 'thinking_change': {
+      if (!client.sessionId || client.readOnly) return;
+      if (pool.isReloading(client.sessionId)) {
+        // A notice, not session_error, as for model_change: the latter would
+        // clear the reload's composer block before the rebuilt agent is ready.
+        const reloadingId = pool.getSession(client.sessionId)?.sessionId ?? '';
+        sendWS(client.ws, { type: 'session_notice', sessionId: reloadingId, level: 'warning', message: RELOADING_REFUSAL });
+        break;
+      }
+      const result = pool.changeThinkingLevel(client.sessionId, msg.level);
+      if (result.error) {
+        sendWS(client.ws, { type: 'session_error', error: result.error });
+      } else if (result.thinking) {
+        // pi's thinking_level_changed event already told every viewer when the
+        // level moved; answer the sender too, so a no-op (already at that level,
+        // or clamped back to it) still settles its menu.
+        const sId = pool.getSession(client.sessionId)?.sessionId || '';
+        sendWS(client.ws, { type: 'thinking_changed', sessionId: sId, thinking: result.thinking });
       }
       break;
     }
