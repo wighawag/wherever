@@ -44,12 +44,19 @@ export function isAgentStarted(input: { owner: string | null | undefined; cwd: s
   return !!input.jobsDir && !!input.cwd && canonicalPath(input.cwd) === input.jobsDir;
 }
 
-/** The sessions the human adopted, in memory, cached per file path, written through. */
+/**
+ * The sessions the human adopted, in memory, cached per file path, written
+ * through. Also the store of any other remembered set of sessions: give it
+ * another file (`pathOf`, its name in logs and temp files from the basename),
+ * e.g. the sessions the human ever touched (session-your-turn.ts).
+ */
 export class AdoptedStore {
   private cache: { file: string; map: Map<string, number> } | null = null;
 
+  constructor(private readonly pathOf: () => string = getAdoptedPath) {}
+
   private map(): Map<string, number> {
-    const file = getAdoptedPath();
+    const file = this.pathOf();
     if (this.cache?.file === file) return this.cache.map;
     const map = new Map<string, number>();
     try {
@@ -62,7 +69,7 @@ export class AdoptedStore {
           } catch {}
         }
         const list = parsed && Array.isArray(parsed.sessions) ? parsed.sessions : null;
-        if (!list) console.error(`[wherever] ${file} is not a valid adopted-sessions file; starting empty`);
+        if (!list) console.error(`[wherever] ${file} is not a valid session-set file; starting empty`);
         for (const e of list ?? []) {
           if (e && typeof e.sessionFile === 'string' && e.sessionFile) {
             map.set(normalizeSessionFile(e.sessionFile), typeof e.at === 'number' ? e.at : 0);
@@ -77,10 +84,10 @@ export class AdoptedStore {
   }
 
   private write(): void {
-    const file = getAdoptedPath();
+    const file = this.pathOf();
     const sessions = [...this.map()].map(([sessionFile, at]) => ({ sessionFile, at })).sort((a, b) => b.at - a.at);
     const dir = path.dirname(file);
-    const tmp = path.join(dir, `.adopted-sessions.json.${process.pid}.tmp`);
+    const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.tmp`);
     try {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(tmp, JSON.stringify({ version: 1, sessions }, null, 2), { encoding: 'utf8', mode: 0o600 });
@@ -112,6 +119,20 @@ export class AdoptedStore {
     }
     this.write();
     return true;
+  }
+
+  /** Record many at once, one write (a seed). */
+  adoptMany(entries: Iterable<{ sessionFile: string; at: number }>): void {
+    const map = this.map();
+    let changed = false;
+    for (const e of entries) {
+      const file = normalizeSessionFile(e.sessionFile);
+      if (!map.has(file)) {
+        map.set(file, e.at);
+        changed = true;
+      }
+    }
+    if (changed) this.write();
   }
 
   forget(sessionFile: string): void {

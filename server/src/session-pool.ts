@@ -276,9 +276,15 @@ export interface WhereverConfig {
    * "Your turn" (session-your-turn.ts): a session whose web-started run
    * finished is listed in the web's Needs you. `notify: true` also pushes it
    * through the assistant's channels (Web Push, Telegram) when the assistant is
-   * active. Default off. Read on every finished run.
+   * active. Default off. `when` says which finished runs mark, each level
+   * including the one before: `human` (default: the runs above), `agent-wakes`
+   * (also a run another session's shipmates message started or joined, in a
+   * session the human started or adopted: its reply has no other reader),
+   * `every-turn` (ANY run but an aborted or Telegram one, in a session the human
+   * touched: started, adopted, wrote in, answered an item of, or saw listed).
+   * Read on every event.
    */
-  yourTurn?: { notify?: boolean };
+  yourTurn?: { notify?: boolean; when?: 'human' | 'agent-wakes' | 'every-turn' };
   /**
    * The assistant's Web Push channel (web-push.ts, ADR 0017). Only used while the
    * assistant is ACTIVE. `enabled` defaults to true (a device still has to turn

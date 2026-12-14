@@ -157,6 +157,106 @@ describe('YourTurnTracker', () => {
     expect(store.get(F)).toBeUndefined();
   });
 
+  it('agentWakes: marks a run an agent delivery starts, joins, or continues, in a session the predicate allows; never clears', () => {
+    const allowed = new Set([F]);
+    tracker = new YourTurnTracker({ store, now: () => 42, onMarked: (f) => marked.push(f), markAgentWakes: (f) => allowed.has(f) });
+    // A wake (message_end).
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, delivery(['agent']), null);
+    tracker.onEvent(F, reply('Spike 6 is done.'), null);
+    expect(store.get(F)?.preview).toBe('Spike 6 is done.');
+    // A later agent delivery keeps the earlier mark (not a human reply) and re-marks at the end.
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, boundary(['human-relayed']), null);
+    expect(store.get(F)?.preview).toBe('Spike 6 is done.');
+    tracker.onEvent(F, reply('Spike 9 revised.'), null);
+    expect(store.get(F)?.preview).toBe('Spike 9 revised.');
+    // At settle: carried into the continuation.
+    store.clear([F]);
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, reply('working'), null);
+    tracker.onEvent(F, boundary(['agent']), null);
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, reply('continued'), null);
+    expect(store.get(F)?.preview).toBe('continued');
+    // A session the predicate refuses (agent-started) stays quiet.
+    const G = '/tmp/sessions/worker.jsonl';
+    tracker.onEvent(G, start, null);
+    tracker.onEvent(G, delivery(['agent']), null);
+    tracker.onEvent(G, reply('for my owner'), null);
+    expect(store.get(G)).toBeUndefined();
+  });
+
+  it('everyTurn: any finished run marks a session the predicate allows, but not an aborted or Telegram run', () => {
+    const allowed = new Set([F]);
+    tracker = new YourTurnTracker({ store, now: () => 42, onMarked: (f) => marked.push(f), markEveryTurn: (f) => allowed.has(f) });
+    // A scheduled job, a terminal prompt, an agent wake, a bare run.
+    run('schedule:j1', reply('job done'));
+    expect(store.get(F)?.preview).toBe('job done');
+    store.clear([F]);
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, delivery(['agent']), null);
+    tracker.onEvent(F, reply('woke'), null);
+    expect(store.get(F)?.preview).toBe('woke');
+    store.clear([F]);
+    run('none', reply('stopped', 'aborted'));
+    run('telegram', reply('on Telegram'));
+    expect(store.get(F)).toBeUndefined();
+    // Telegram does not leak into the next run.
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, reply('next'), null);
+    expect(store.get(F)?.preview).toBe('next');
+    // Not allowed: quiet.
+    const G = '/tmp/sessions/other.jsonl';
+    tracker.onEvent(G, start, null);
+    tracker.onEvent(G, reply('x'), null);
+    expect(store.get(G)).toBeUndefined();
+  });
+
+  it('onHumanTouched: a human message, a human delivery, an answer and every mark report the session', () => {
+    const touched: string[] = [];
+    tracker = new YourTurnTracker({ store, onHumanTouched: (f) => touched.push(f) });
+    tracker.onEvent('/s/web.jsonl', user, 'none');
+    tracker.onEvent('/s/tg.jsonl', user, 'telegram');
+    tracker.onEvent('/s/job.jsonl', user, 'schedule:j1');
+    tracker.onEvent('/s/d.jsonl', delivery(['human']), null);
+    tracker.onEvent('/s/a.jsonl', delivery(['agent']), null);
+    tracker.humanAnswered('/s/ans.jsonl');
+    tracker.markNotified('/s/n.jsonl', 'look');
+    expect(touched).toEqual(['/s/web.jsonl', '/s/tg.jsonl', '/s/d.jsonl', '/s/ans.jsonl', '/s/n.jsonl']);
+  });
+
+  it('agentWakes: an agent delivery joining a Telegram run does not mark (its reply went to Telegram)', () => {
+    tracker = new YourTurnTracker({ store, markAgentWakes: () => true });
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, user, 'telegram');
+    tracker.onEvent(F, boundary(['agent']), null);
+    tracker.onEvent(F, delivery(['agent']), null);
+    tracker.onEvent(F, reply('on Telegram'), 'telegram');
+    expect(store.get(F)).toBeUndefined();
+  });
+
+  it('no second push when assistant_notify already marked the session during the run', () => {
+    tracker = new YourTurnTracker({ store, now: () => 42, onMarked: (f) => marked.push(f), markEveryTurn: () => true });
+    tracker.onEvent(F, start, null);
+    tracker.markNotified(F, 'Please push spike/verity');
+    tracker.onEvent(F, reply('Your action: push'), null);
+    expect(store.get(F)?.preview).toBe('Your action: push');
+    expect(marked).toEqual([]);
+    // The next run pushes again.
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, reply('next'), null);
+    expect(marked).toEqual([F]);
+  });
+
+  it('agentWakes: a throwing predicate marks nothing', () => {
+    tracker = new YourTurnTracker({ store, markAgentWakes: () => { throw new Error('boom'); } });
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, delivery(['agent']), null);
+    tracker.onEvent(F, reply('done'), null);
+    expect(store.get(F)).toBeUndefined();
+  });
+
   it('marks a run whose blocking human_ask the human answers (humanAnswered mid-run), and clears the old mark', () => {
     run('none');
     changes = 0;

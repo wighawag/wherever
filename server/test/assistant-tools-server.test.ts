@@ -50,8 +50,8 @@ function snapshotDir(dir: string, skip: readonly string[] = []): string {
   return entries.join('\n');
 }
 const realBefore = snapshotDir(REAL_WHEREVER_DIR);
-// A finished web turn is marked "your turn" (session-your-turn.ts) whether or not the assistant is on.
-const NOT_THE_ASSISTANTS = ['your-turn-sessions.json'];
+// A finished web turn is marked "your turn" and its session remembered as touched (session-your-turn.ts) whether or not the assistant is on.
+const NOT_THE_ASSISTANTS = ['your-turn-sessions.json', 'human-touched-sessions.json'];
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {

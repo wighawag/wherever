@@ -30,7 +30,7 @@ import { resolveTelegramToken, takeTelegramTokenEnv, type TelegramTokenEnv } fro
 import { DEFAULT_GRACE_MS } from './assistant-schedule.js';
 import { createCliRequestRouter, assistantInfoChangedFrame, type AssistantInfo, type CliRequestRouter } from './cli-requests.js';
 import { readStarredSet, setSessionStarred, validateStarInput, forgetStar } from './session-stars.js';
-import { YourTurnStore, YourTurnTracker, viewOf as yourTurnView } from './session-your-turn.js';
+import { YourTurnStore, YourTurnTracker, getHumanTouchedPath, viewOf as yourTurnView } from './session-your-turn.js';
 import { WaitingDismissedStore } from './session-waiting-dismissed.js';
 import { AdoptedStore, assistantJobsDir, isAgentStarted } from './session-started-by.js';
 import { humanInputChannel } from './shipmates-human-input.js';
@@ -1595,11 +1595,39 @@ async function main(): Promise<void> {
   // (session-waiting-dismissed.ts). View only: shipmates' declaration stays.
   const waitingDismissedStore = new WaitingDismissedStore();
   const adoptedStore = new AdoptedStore();
+  // The sessions the human ever touched (`yourTurn.when: "every-turn"`, session-your-turn.ts).
+  const humanTouchedStore = new AdoptedStore(getHumanTouchedPath);
+  // Sessions listed in Needs you now were listed there: touched (a no-op once recorded).
+  humanTouchedStore.adoptMany(yourTurnStore.list());
   // Isolated scheduled jobs run here: their sessions are agent-started.
   const assistantJobs = assistantJobsDir(assistant.status.folder);
+  // `yourTurn.when`, anything unknown read as the default.
+  const yourTurnWhen = (): 'human' | 'agent-wakes' | 'every-turn' => {
+    const w = getWhereverConfig().yourTurn?.when;
+    return w === 'agent-wakes' || w === 'every-turn' ? w : 'human';
+  };
+  // The human's own session: not agent-started (or adopted), and not in a
+  // read-only folder (an agent fleet's, with its own 👁 page).
+  const humansOwn = (file: string): boolean => {
+    const cwd = sessionPool.getSession(file)?.cwd;
+    if (cwd && sessionPool.isReadOnlyCwd(cwd)) return false;
+    if (adoptedStore.has(file)) return true;
+    const owner = shipmates.available ? shipmates.ownerOf(file) : null;
+    return !isAgentStarted({ owner, cwd, jobsDir: assistantJobs });
+  };
   const yourTurn = new YourTurnTracker({
     store: yourTurnStore,
     onChange: () => broadcastSessionsUpdated(),
+    // `yourTurn.when` "agent-wakes" (and "every-turn", which includes it): an
+    // agent's message into the human's own session (not agent-started, or
+    // adopted) makes its reply the human's. Called at event time, after
+    // `shipmates` below exists.
+    markAgentWakes: (file) => yourTurnWhen() !== 'human' && humansOwn(file),
+    // `yourTurn.when: "every-turn"`: every finished run of a session the human touched.
+    markEveryTurn: (file) => yourTurnWhen() === 'every-turn' && (humanTouchedStore.has(file) || humansOwn(file)),
+    onHumanTouched: (file) => {
+      humanTouchedStore.adopt(file);
+    },
     onMarked: (file, entry) => {
       if (getWhereverConfig().yourTurn?.notify !== true || !channelDispatcher) return;
       const tracked = sessionPool.getSession(file);
@@ -1684,6 +1712,7 @@ async function main(): Promise<void> {
       yourTurn.forget(file);
       waitingDismissedStore.forget([file]);
       adoptedStore.forget(file);
+      humanTouchedStore.forget(file);
       shipmatesHost.forget(file);
     });
     if (n) {
@@ -3471,6 +3500,7 @@ async function main(): Promise<void> {
         yourTurn.forget(resolved);
         waitingDismissedStore.forget([resolved]);
         adoptedStore.forget(resolved);
+        humanTouchedStore.forget(resolved);
         // Its shipmates reload mark (D46) too, or a sender would read that wherever loads it again.
         shipmatesHost.forget(resolved);
 

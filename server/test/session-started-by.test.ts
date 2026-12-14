@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AdoptedStore, assistantJobsDir, getAdoptedPath, isAgentStarted } from '../src/session-started-by.js';
+import { getHumanTouchedPath } from '../src/session-your-turn.js';
 
 /** Who started a session (session-started-by.ts). The spawn path end to end is in shipmates-inbox-server.test.ts. */
 
@@ -48,5 +49,14 @@ describe('AdoptedStore', () => {
     expect(new AdoptedStore().has('/s/a.jsonl')).toBe(false);
     fs.writeFileSync(getAdoptedPath(), 'nope');
     expect(new AdoptedStore().has('/s/a.jsonl')).toBe(false);
+  });
+
+  it('keeps another set in another file (the human-touched sessions)', () => {
+    process.env.WHEREVER_STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wherever-adopted-'));
+    const touched = new AdoptedStore(getHumanTouchedPath);
+    expect(touched.adopt('/s/t.jsonl')).toBe(true);
+    expect(new AdoptedStore(getHumanTouchedPath).has('/s/t.jsonl')).toBe(true);
+    expect(new AdoptedStore().has('/s/t.jsonl')).toBe(false);
+    expect(fs.existsSync(getHumanTouchedPath())).toBe(true);
   });
 });

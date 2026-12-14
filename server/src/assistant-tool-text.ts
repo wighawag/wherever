@@ -111,6 +111,7 @@ export const ASSISTANT_NOTIFY_TEXT: AssistantToolText = {
     'In a scheduled job, call assistant_notify with the result when the user should hear about it: a scheduled turn reaches the user ONLY through assistant_notify. Also write the result in your reply: a tap opens this session.',
     "When the result is a file (a report, an export), pass it in assistant_notify's attachments so it reaches the user on Telegram itself; attach_file alone only offers it for download in the web app.",
     "When the results are in ANOTHER session (one you started to present them), notify with navigateSessionId set to that session's id, so a tap opens it and it shows in their Needs you panel until they reply.",
+    "When another session's message (shipmates) started your turn and your reply asks the user for something (a decision, an action only they can take such as a push, a review), call assistant_notify with that ask: nothing else tells them, since they did not start this turn.",
   ],
 };
 

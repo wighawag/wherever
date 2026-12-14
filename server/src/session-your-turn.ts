@@ -37,6 +37,21 @@
 //   the words on, and the human is not waiting on this one. CLI-bridged
 //   sessions only see the `message_end` form (the bridge does not forward
 //   `entry_appended`).
+// - optionally (`yourTurn.when: "agent-wakes"` or `"every-turn"` in the config),
+//   a run also MARKS the session when it contains a shipmates delivery of ANY
+//   origin and the session is the human's own (not agent-started, or adopted:
+//   session-started-by.ts), as decided by `markAgentWakes`. A session the
+//   human started (an orchestrator of spawned workers, a session another one
+//   reports to) has nobody but the human to read its reply to an agent's
+//   message; a spawned worker's reply is for its owner and stays quiet. Same
+//   three surfaces as a human delivery, but an agent's message is not a reply
+//   from the human, so it clears no mark.
+// - optionally (`yourTurn.when: "every-turn"`), EVERY finished run
+//   marks a session the human has touched (`markEveryTurn`): one they started
+//   or adopted, or one they ever wrote in, answered an item of, or saw listed
+//   here (`onHumanTouched`, remembered in `<state dir>/human-touched-
+//   sessions.json`). Still not an aborted run (Esc), nor one whose last human
+//   channel was Telegram (its reply went there).
 // - a run also MARKS the session when the human answers one of its inbox
 //   items WHILE the run is going (`humanAnswered`, from `ShipmatesService`'s
 //   `onHumanAnswered`): a blocking `human_ask` gets the answer as its tool
@@ -111,6 +126,11 @@ export function viewOf(e: YourTurnEntry): YourTurnView {
   return { at: e.at, preview: e.preview, ...(e.later ? { later: true as const } : {}) };
 }
 
+/** The sessions the human ever touched (header, `yourTurn.when: "every-turn"`). */
+export function getHumanTouchedPath(): string {
+  return path.join(getWhereverStateDir(), 'human-touched-sessions.json');
+}
+
 export function getYourTurnPath(): string {
   return path.join(getWhereverStateDir(), 'your-turn-sessions.json');
 }
@@ -183,6 +203,12 @@ export function isHumanShipmatesDelivery(messageOrEntry: unknown): boolean {
   if (!m || (m.role !== 'custom' && m.type !== 'custom_message') || m.customType !== 'shipmates') return false;
   const origins = m.details?.origins;
   return Array.isArray(origins) && origins.includes('human');
+}
+
+/** Any shipmates delivery (whatever its origins), live message or boundary entry. */
+export function isShipmatesDelivery(messageOrEntry: unknown): boolean {
+  const m = messageOrEntry as { role?: unknown; type?: unknown; customType?: unknown } | null | undefined;
+  return !!m && (m.role === 'custom' || m.type === 'custom_message') && m.customType === 'shipmates';
 }
 
 /**
@@ -278,6 +304,24 @@ export interface YourTurnTrackerOptions {
   onChange?: () => void;
   /** A human's run finished and marked the session (the optional push). */
   onMarked?: (sessionFile: string, entry: YourTurnView) => void;
+  /**
+   * Whether a delivery that is not the human's (origin `agent` or
+   * `human-relayed`) makes this session's run the human's (header,
+   * `yourTurn.when` `agent-wakes` or `every-turn`). Absent: never.
+   */
+  markAgentWakes?: (sessionFile: string) => boolean;
+  /**
+   * Whether ANY finished run marks this session (header,
+   * `yourTurn.when: "every-turn"`), short of an aborted one or one whose human
+   * channel was Telegram. Absent: never.
+   */
+  markEveryTurn?: (sessionFile: string) => boolean;
+  /**
+   * The human touched this session: wrote in it (web or Telegram), answered
+   * one of its items, or it was marked (listed in Needs you). Remembered by
+   * the caller for `markEveryTurn`.
+   */
+  onHumanTouched?: (sessionFile: string) => void;
 }
 
 /** Applies the rule (header) to the pool's events. Never throws into the pool. */
@@ -294,6 +338,10 @@ export class YourTurnTracker {
    * Dropped at `agent_settled` when no continuation came.
    */
   private readonly answeredAtSettle = new Set<string>();
+  /** Sessions whose current run's last human channel was Telegram (its reply went there). */
+  private readonly telegramRun = new Set<string>();
+  /** Sessions `markNotified` marked during the current run: its notification was the push. */
+  private readonly notifiedInRun = new Set<string>();
   private readonly now: () => number;
 
   constructor(private readonly opts: YourTurnTrackerOptions) {
@@ -305,7 +353,11 @@ export class YourTurnTracker {
     const type = event.type as string;
     if (type === 'agent_start') {
       this.inRun.add(file);
-      if (!this.retrying.delete(file)) this.humanRun.delete(file);
+      if (!this.retrying.delete(file)) {
+        this.humanRun.delete(file);
+        this.telegramRun.delete(file);
+        this.notifiedInRun.delete(file);
+      }
       if (this.answeredAtSettle.delete(file)) this.humanRun.add(file);
       return;
     }
@@ -318,27 +370,48 @@ export class YourTurnTracker {
       // it (`turn_end`); after `agent_end` it starts pi's continuation.
       if (this.inRun.has(file)) this.humanRun.add(file);
       else this.answeredAtSettle.add(file);
+      this.touched(file);
       if (this.opts.store.clear([file])) this.opts.onChange?.();
+      return;
+    }
+    if (type === 'entry_appended' && isShipmatesDelivery((event as any).entry) && this.agentWakes(file)) {
+      // An agent's message in the human's own session (header): no clear. Not
+      // in a run whose human channel is Telegram: its reply goes there.
+      if (this.inRun.has(file)) {
+        if (!this.telegramRun.has(file)) this.humanRun.add(file);
+      } else this.answeredAtSettle.add(file);
       return;
     }
     if (type === 'auto_retry_end' && !(event as any).success) {
       // The retry was cancelled or failed: no agent_start continues the run.
       this.retrying.delete(file);
       this.humanRun.delete(file);
+      this.telegramRun.delete(file);
       return;
     }
     if (type === 'message_end' && isHumanShipmatesDelivery((event as any).message)) {
       // The human answered one of its items (header): this run's reply is for them.
       this.humanRun.add(file);
+      this.touched(file);
       if (this.opts.store.clear([file])) this.opts.onChange?.();
+      return;
+    }
+    if (type === 'message_end' && isShipmatesDelivery((event as any).message)) {
+      if (!this.telegramRun.has(file) && this.agentWakes(file)) this.humanRun.add(file);
       return;
     }
     if (type === 'message_end' && (event as any).message?.role === 'user') {
       if (humanInputChannel(destination) === null) return;
       // The last human channel wins: a Telegram message in the run means its
       // answer went to Telegram, so it does not mark.
-      if (destination === WEB_ORIGIN) this.humanRun.add(file);
-      else this.humanRun.delete(file);
+      if (destination === WEB_ORIGIN) {
+        this.humanRun.add(file);
+        this.telegramRun.delete(file);
+      } else {
+        this.humanRun.delete(file);
+        this.telegramRun.add(file);
+      }
+      this.touched(file);
       // A reply from the human: whatever was waiting has been answered.
       if (this.opts.store.clear([file])) this.opts.onChange?.();
       return;
@@ -351,13 +424,39 @@ export class YourTurnTracker {
     }
     this.retrying.delete(file);
     const human = this.humanRun.delete(file);
-    if (!human) return;
+    const telegram = this.telegramRun.delete(file);
+    const notified = this.notifiedInRun.delete(file);
+    if (!human && (telegram || !this.everyTurn(file))) return;
     const last = lastAssistantOf((event as any).messages);
     if (!last || last.aborted) return;
     const entry = { at: this.now(), preview: previewTail(last.text) };
     this.opts.store.mark(file, entry.at, entry.preview);
+    this.touched(file);
     this.opts.onChange?.();
-    this.opts.onMarked?.(file, entry);
+    // An `assistant_notify` in this run already pushed: no second push.
+    if (!notified) this.opts.onMarked?.(file, entry);
+  }
+
+  private agentWakes(file: string): boolean {
+    try {
+      return this.opts.markAgentWakes?.(file) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  private everyTurn(file: string): boolean {
+    try {
+      return this.opts.markEveryTurn?.(file) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  private touched(file: string): void {
+    try {
+      this.opts.onHumanTouched?.(file);
+    } catch {}
   }
 
   /**
@@ -370,6 +469,8 @@ export class YourTurnTracker {
     const file = normalizeSessionFile(sessionFile);
     const entry = { at: this.now(), preview: previewHead(text) };
     this.opts.store.mark(file, entry.at, entry.preview);
+    if (this.inRun.has(file)) this.notifiedInRun.add(file);
+    this.touched(file);
     this.opts.onChange?.();
     return entry;
   }
@@ -382,6 +483,7 @@ export class YourTurnTracker {
   humanAnswered(sessionFile: string): void {
     const file = normalizeSessionFile(sessionFile);
     if (this.inRun.has(file)) this.humanRun.add(file);
+    this.touched(file);
     if (this.opts.store.clear([file])) this.opts.onChange?.();
   }
 
@@ -392,6 +494,8 @@ export class YourTurnTracker {
     this.retrying.delete(file);
     this.inRun.delete(file);
     this.answeredAtSettle.delete(file);
+    this.telegramRun.delete(file);
+    this.notifiedInRun.delete(file);
     this.opts.store.clear([file]);
   }
 }

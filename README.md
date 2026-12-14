@@ -593,6 +593,10 @@ At start the server logs which file it reads and whether it was found, e.g. `[wh
 - **`yourTurn`** (object, optional):
   A session whose turn you started from the web lists itself under "Your turn" in 🙋 Needs you once it finishes, until you reply, dismiss it (✕), close it or delete it. So does the session every `assistant_notify` opens when tapped (the one that sent it, for example a scheduled job's own session holding its result, or the session given as `navigateSessionId`), unless the call passes `markYourTurn: false`, so a notification is never lost when Telegram is not set up.
   - `notify` (boolean, Default: `false`): also send a notification through the assistant's channels (Web Push, Telegram) when such a turn finishes. Needs the assistant to be on.
+  - `when` (`"human"`, `"agent-wakes"` or `"every-turn"`, Default: `"human"`): which finished turns list a session, each value including the one before.
+    - `"human"`: the turns described above.
+    - `"agent-wakes"`: also a session you started (not one an agent spawned, unless you adopted it) when another session's shipmates message wakes it and it finishes its turn. For example, an orchestrator replying to its workers' reports: nobody but you reads that reply.
+    - `"every-turn"`: a session after EVERY turn it finishes (a scheduled job, a message from another session, a terminal prompt), as long as you have touched it: you started it or adopted it, wrote in it, answered one of its questions, or it was listed in Needs you before. Not a turn you stopped (Esc), nor one you started from Telegram (its reply went there).
 
 - **`shipmates`** (object, optional):
   - `enabled` (boolean, Default: `true`): show [shipmates](#-shipmates-optional-sessions-that-work-together) presence, inbox and spawned sessions. Even when enabled nothing happens until shipmates' own database exists (created by `@shipmates/pi` or the shipmates CLI); wherever never creates it.
