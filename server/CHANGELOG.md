@@ -1,5 +1,15 @@
 # wherever-dev
 
+## 0.44.0
+
+### Minor Changes
+
+- b28d3b8: Pick the thinking level of a session from the web: the ⋯ session menu gains a Thinking item beside Model, listing the levels the session's model accepts (server sessions; new `thinking_change` / `thinking_changed` frames, and `session_created` / `session_ready` / `model_changed` carry `thinking: {level, levels}`). The browser tab now shows the Needs you count like Gmail: a red dot with the number drawn on the tab icon, and the "(N)" title prefix and app icon badge now count "your turn" sessions as well as open questions.
+
+### Patch Changes
+
+- f86f46f: Depend on shipmates 0.9.0 and @shipmates/pi 0.9.3: a `session_spawn` first prompt can now be up to 64 KB and `appendSystemPrompt` up to 32 KB (messages between sessions stay at 8 KB).
+
 ## 0.43.1
 
 ### Patch Changes
