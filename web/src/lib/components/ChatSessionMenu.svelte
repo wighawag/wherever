@@ -22,7 +22,8 @@
 	  handler calls `unlockTts()` first: it is a TTS gesture-unlock point, as the
 	  old strip toggle was, or mobile drops every spoken reply.
 	- "On this device": Hide thinking (`updateConfig`), Enter sends (the shared
-	  `enterToSend` store), Wide chat (desktop, the `wideChat` store),
+	  `enterToSend` store), Dot on the tab icon (the `tabDot` store, off by
+	  default), Wide chat (desktop, the `wideChat` store),
 	  Voice settings… (the `SpeechSettingsPanel`, shown in
 	  place under the item).
 	- Text: the context usage and the versions.
@@ -68,6 +69,7 @@
 		conversationModeSessionOverride,
 		enterToSend,
 		wideChat,
+		tabDot,
 		isReadOnly,
 		piState,
 		resetAssistant,
@@ -429,6 +431,13 @@
 							? 'Enter sends, Shift+Enter adds a new line'
 							: 'Shift+Enter sends, Enter adds a new line'}
 						onselect={() => enterToSend.toggle()}>Enter sends</MenuItem
+					>
+				{:else if item === 'tab-dot'}
+					<MenuItem
+						checked={$tabDot}
+						keepOpen
+						title="A red dot on the browser tab's icon while something needs you (this device). The tab title's (N) shows either way"
+						onselect={() => tabDot.toggle()}>Dot on the tab icon</MenuItem
 					>
 				{:else if item === 'wide-chat'}
 					<MenuItem

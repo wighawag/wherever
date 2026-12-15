@@ -10,7 +10,8 @@
  *   viewing it); Search the web is the top bar's 🔍, not here;
  * - "This chat": Beep when done (tri-state, only on a drivable session) and
  *   Conversation mode (per conversation, following the default unless set);
- * - "On this device": Hide thinking, Enter sends, Wide chat (desktop: the
+ * - "On this device": Hide thinking, Enter sends, Dot on the tab icon (off
+ *   by default), Wide chat (desktop: the
  *   chat spans the whole area instead of the ~760px lane), Voice settings…
  *   (device-wide settings, so the section says so instead of the mockup's
  *   single "This chat");
@@ -36,6 +37,7 @@ export type ChatMenuItem =
 	| 'hide-thinking'
 	| 'enter-sends'
 	| 'wide-chat'
+	| 'tab-dot'
 	| 'voice-settings'
 	| 'context'
 	| 'versions';
@@ -69,6 +71,7 @@ export interface ChatMenuInput {
 /** "On this device": Wide chat only on desktop (a phone's lane is already full width). */
 function deviceSection(desktop: boolean): ChatMenuSection {
 	const items: ChatMenuItem[] = ['hide-thinking', 'enter-sends'];
+	items.push('tab-dot');
 	if (desktop) items.push('wide-chat');
 	items.push('voice-settings');
 	return {id: 'device', title: 'On this device', items};

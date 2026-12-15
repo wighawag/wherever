@@ -1,6 +1,7 @@
 import {writable, get} from 'svelte/store';
 import {defaultAppearance, type AppearanceInfo} from '$lib/theme';
 import {adoptTokenFromUrlOnce} from '$lib/core/token-adoption';
+import {createTabDot} from '$lib/core/favicon-badge';
 import {searchRequestParams} from '$lib/core/search-request';
 import type {SearchSort} from '$lib/core/search-sort';
 import type {QuotaSnapshot} from '$lib/core/quota';
@@ -1133,6 +1134,12 @@ export function isAssistantSession(
 
 /** Visual identity of the connected server instance (label + theme overrides). */
 export const appearanceStore = writable<AppearanceInfo>(defaultAppearance);
+// The ONE app instance of the "Dot on the tab icon" choice (core/favicon-badge.ts):
+// the page draws the Needs you dot on the favicon only when on. Off unless this
+// device chose it or the server's `appearance.tabDot` default says so (/config).
+export const tabDot = createTabDot({
+	storage: typeof localStorage !== 'undefined' ? localStorage : null,
+});
 
 export interface PathCheckResult {
 	exists: boolean;
@@ -1279,6 +1286,8 @@ export async function fetchConfig(): Promise<void> {
 		// whenever this store changes. Keeping the DOM write out of here means the
 		// transport layer stays testable without a document.
 		appearanceStore.set(appearance);
+		// The server's default for "Dot on the tab icon"; a device's own choice wins.
+		tabDot.setDefault(data.appearance?.tabDot === true);
 	} catch (err) {
 		console.error('Failed to fetch config:', err);
 	}

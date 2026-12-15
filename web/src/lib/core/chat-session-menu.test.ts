@@ -37,7 +37,7 @@ describe('chatMenuSections', () => {
 		expect(itemsOf({})).toEqual({
 			session: ['model', 'star', 'rename', 'copy-link', 'close'],
 			'this-chat': ['beep', 'conversation'],
-			device: ['hide-thinking', 'enter-sends', 'voice-settings'],
+			device: ['hide-thinking', 'enter-sends', 'tab-dot', 'voice-settings'],
 			details: ['context', 'versions'],
 		});
 	});
@@ -57,6 +57,7 @@ describe('chatMenuSections', () => {
 		expect(itemsOf({desktop: true}).device).toEqual([
 			'hide-thinking',
 			'enter-sends',
+			'tab-dot',
 			'wide-chat',
 			'voice-settings',
 		]);
@@ -103,7 +104,7 @@ describe('chatMenuSections', () => {
 			{
 				id: 'device',
 				title: 'On this device',
-				items: ['hide-thinking', 'enter-sends', 'voice-settings'],
+				items: ['hide-thinking', 'enter-sends', 'tab-dot', 'voice-settings'],
 			},
 		]);
 	});

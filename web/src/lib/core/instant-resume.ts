@@ -95,6 +95,22 @@ export function decideReturn(i: {
 }
 
 /**
+ * Whether a page hidden for a while should suspend its socket. Only on a
+ * touch device (no hover, coarse pointer: a phone or tablet): there the OS
+ * freezes or kills a backgrounded page anyway, and an open socket keeps it out
+ * of the back/forward cache. A desktop browser keeps a background tab with an
+ * open socket running, and that tab must stay live: the "(N)" title, the tab
+ * icon dot and the app badge are how Needs you shows from ANOTHER tab (and a
+ * title change there is what lights the browser's dot under a pinned tab).
+ */
+export function suspendWhenHidden(i: {
+	hover: boolean;
+	finePointer: boolean;
+}): boolean {
+	return !(i.hover && i.finePointer);
+}
+
+/**
  * Read the cached record for the session the URL hash names, for boot. Resolves
  * null on no hash, a miss, a record that does not match, a failure, or after
  * `timeoutMs`. Never rejects.

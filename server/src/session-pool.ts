@@ -129,6 +129,12 @@ export interface AppearanceConfig {
   frame?: boolean;
   /** Backdrop pattern on the dark background, in the accent tint. Default: 'none'. */
   pattern?: AppearancePattern;
+  /**
+   * The default of the web's "Dot on the tab icon" (a red dot on the browser
+   * tab's icon while something needs you) for a device that has not chosen
+   * itself in the ⋯ menu. Default: false.
+   */
+  tabDot?: boolean;
 }
 
 export interface WhereverConfig {

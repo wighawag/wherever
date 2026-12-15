@@ -354,6 +354,10 @@ export const enterToSend = createEnterToSend({
 	storage: typeof localStorage !== 'undefined' ? localStorage : null,
 });
 
+// The "Dot on the tab icon" choice lives in session-store.ts (its /config
+// fetch applies the server default); re-exported for the UI.
+export {tabDot} from './session-store';
+
 // --- Wide chat -----------------------------------------------------------------
 // The ONE app instance of the "Wide chat" store (core/wide-chat.ts): the chat ⋯
 // menu ("On this device", desktop) toggles it, and it drives the `--chat-column`

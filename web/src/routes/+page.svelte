@@ -89,6 +89,7 @@
 		clearConversationCache,
 		openAssistant,
 		abort,
+		tabDot,
 	} from '$lib/wherever';
 	import {
 		fetchSessions,
@@ -119,7 +120,11 @@
 		isSearchActive,
 		webSearchShortcutShown,
 	} from '$lib/core/view-mode';
-	import {decideReturn, runBoot} from '$lib/core/instant-resume';
+	import {
+		decideReturn,
+		runBoot,
+		suspendWhenHidden,
+	} from '$lib/core/instant-resume';
 
 	let sidebarOpen = $state(false);
 	// Which session list the sidebar shows: the main dashboard, the separate
@@ -291,7 +296,9 @@
 		window.addEventListener('hashchange', handleHashChange);
 
 		// --- Background/resume handling (esp. Firefox Android screen-lock) ---
-		// While the page is backgrounded we close the WebSocket. An open WS makes
+		// On a touch device (`suspendWhenHidden`), while the page is backgrounded
+		// we close the WebSocket. Not on desktop: a background tab stays connected
+		// so its title, tab dot and app badge keep showing Needs you. An open WS makes
 		// the page ineligible for the browser's back/forward cache, which on
 		// mobile pushes the browser toward a full, slow reload on resume. Closing
 		// it improves bfcache eligibility (instant restore) and, when a real
@@ -311,6 +318,13 @@
 				// photo) would tear down the session and make the upload fail with
 				// "No active session" on return.
 				if (isFilePickerActive()) return;
+				if (
+					!suspendWhenHidden({
+						hover: !!window.matchMedia?.('(hover: hover)').matches,
+						finePointer: !!window.matchMedia?.('(pointer: fine)').matches,
+					})
+				)
+					return;
 				if (hiddenTimer) clearTimeout(hiddenTimer);
 				hiddenTimer = setTimeout(() => {
 					hiddenTimer = null;
@@ -675,8 +689,8 @@
 	);
 	let yourTurnCount = $derived(yourTurnAll.filter((r) => !r.later).length);
 	// Needs you's Now count (open questions plus your-turn sessions) outside the
-	// page: in the tab title, as a red dot on the tab icon (core/favicon-badge.ts)
-	// and on the installed app's icon, so it shows from another tab or the home
+	// page: in the tab title, as a red dot on the tab icon when the user turned
+	// it on (core/favicon-badge.ts) and on the installed app's icon, so it shows from another tab or the home
 	// screen. Needs no assistant.
 	let needsYouCount = $derived(shipmatesCount + yourTurnCount);
 	$effect(() => {
@@ -687,7 +701,7 @@
 		void syncFaviconBadge(
 			typeof document === 'undefined' ? undefined : document,
 			url('/pwa/favicon-192.png'),
-			needsYouCount,
+			$tabDot ? needsYouCount : 0,
 		);
 	});
 	let anyStarred = $derived(

@@ -3086,6 +3086,7 @@ async function main(): Promise<void> {
           // on even without an accent (it then uses the compiled default blue).
           frame: appearance.frame !== undefined ? !!appearance.frame : !!accent,
           pattern: ['stripes', 'dots', 'grid'].includes(pattern) ? pattern : 'none',
+          tabDot: appearance.tabDot === true,
         },
       });
       return;

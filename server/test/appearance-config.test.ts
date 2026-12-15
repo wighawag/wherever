@@ -77,6 +77,8 @@ describe('/config appearance (instance identity)', () => {
       // passed through.
       frame: true,
       pattern: 'stripes',
+      // The web's "Dot on the tab icon" default: off unless configured.
+      tabDot: false,
     });
   }, 60_000);
 
@@ -108,5 +110,15 @@ describe('/config appearance (instance identity)', () => {
     const appearance = (await getConfig(harness.port)).appearance;
     expect(appearance.frame).toBe(false);
     expect(appearance.pattern).toBe('none');
+  }, 60_000);
+
+  it('serves tabDot only when it is exactly true', async () => {
+    const configDir = makeConfigDir();
+    fs.writeFileSync(
+      path.join(configDir, 'config.json'),
+      JSON.stringify({ appearance: { tabDot: true } }),
+    );
+    harness = await startHarness({ env: { WHEREVER_CONFIG_DIR: configDir } });
+    expect((await getConfig(harness.port)).appearance.tabDot).toBe(true);
   }, 60_000);
 });

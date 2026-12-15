@@ -11,6 +11,7 @@ import {
 	canLoadOlderHistory,
 	clearCacheOnDisconnect,
 	decideReturn,
+	suspendWhenHidden,
 	handleHydrationRejected,
 	readBootCache,
 	retainCurrentServer,
@@ -344,5 +345,14 @@ describe('handleHydrationRejected', () => {
 		handleHydrationRejected({sessionId: 's1', serverKey: null, win: w, cache});
 		expect(w.history.replaceState).toHaveBeenCalled();
 		expect(cache.remove).not.toHaveBeenCalled();
+	});
+});
+
+describe('suspendWhenHidden', () => {
+	it('keeps a desktop tab connected, suspends on a touch device', () => {
+		expect(suspendWhenHidden({hover: true, finePointer: true})).toBe(false);
+		expect(suspendWhenHidden({hover: false, finePointer: false})).toBe(true);
+		// A stylus tablet (fine pointer, no hover) is still a touch device.
+		expect(suspendWhenHidden({hover: false, finePointer: true})).toBe(true);
 	});
 });
