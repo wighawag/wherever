@@ -303,6 +303,9 @@ export function createAssistantToolTwins(request: TwinRequest): ToolDefinition[]
       promptGuidelines: [...text.promptGuidelines],
       parameters: ASSISTANT_TWIN_PARAMETERS[text.name as keyof typeof ASSISTANT_TWIN_PARAMETERS],
       defaultActive: false,
+      // assistant_notify runs sequentially (like attach_file): its `attachments` may be
+      // written in the same batch, and pi runs one message's calls in parallel otherwise.
+      ...(text.name === "assistant_notify" ? { executionMode: "sequential" as const } : {}),
       async execute(_toolCallId: string, params: unknown) {
         let res: BridgeRequestResult;
         try {

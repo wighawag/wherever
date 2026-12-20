@@ -742,6 +742,8 @@ export function createNotifyTool(access: () => AssistantNotifyAccess, caller: ()
   return {
     name: text.name,
     label: text.label,
+    // Sequential like attach_file: its `attachments` may be written in the same batch.
+    executionMode: 'sequential',
     description: text.description,
     promptSnippet: text.promptSnippet,
     promptGuidelines: [...text.promptGuidelines],

@@ -42,3 +42,13 @@ describe('attach_file download policy check', () => {
     expect(r.content[0].text).toMatch(/over the server's download limit of 5 bytes/);
   });
 });
+
+// pi runs the tool calls of one assistant message in parallel unless one of them
+// is sequential, so `write` + `attach_file` in one batch used to stat the file
+// before it existed ("file not found"). A sequential tool runs the batch in order.
+describe('attach_file in the same batch as the write that creates the file', () => {
+  it('is a sequential tool, so pi runs the batch in order', () => {
+    const tool = createAttachFileTool(os.tmpdir()) as unknown as { executionMode?: string };
+    expect(tool.executionMode).toBe('sequential');
+  });
+});

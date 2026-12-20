@@ -208,3 +208,10 @@ test("the CLI timezone line through a symlinked assistant folder (link <-> real,
   assert.equal(cliTimezoneLine({ ...configured, assistantFolder: link }, other), null);
   assert.equal(isAssistantFolderCwd(path.join(real, "notes"), link), false);
 });
+
+test("assistant_notify is the only sequential twin (its attachments may be written in the same batch)", () => {
+  const { twins } = twinsWith(() => ({ ok: true, result: {} }));
+  for (const t of twins as unknown as Array<{ name: string; executionMode?: string }>) {
+    assert.equal(t.executionMode, t.name === "assistant_notify" ? "sequential" : undefined, t.name);
+  }
+});

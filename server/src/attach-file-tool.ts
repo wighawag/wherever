@@ -34,6 +34,10 @@ export function createAttachFileTool(
   return {
     name: 'attach_file',
     label: 'Attach File',
+    // Sequential: pi runs the calls of one message in parallel, so a file written
+    // in the same batch (write/bash, then attach) would not exist yet at the stat.
+    // One sequential call makes the whole batch run in order.
+    executionMode: 'sequential',
     description:
       'Attach a file to the conversation so the person on the other end (e.g. a ' +
       'phone/browser) can download it with one tap. The user is remote and CANNOT ' +

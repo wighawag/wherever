@@ -6,6 +6,7 @@ import type { InlineExtension } from '@earendil-works/pi-coding-agent';
 import {
   assistantSessionParts,
   createAssistantTools,
+  createNotifyTool,
   notifyOp,
   notifySource,
   resolveNotifyTarget,
@@ -308,5 +309,15 @@ describe('registration', () => {
     const r = await tool.execute('t', { title: 't', body: 'b' });
     expect(r.isError).toBe(true);
     expect(r.content[0]!.text).toBe('assistant_notify: the assistant channels are still starting');
+  });
+});
+
+describe('assistant_notify execution mode', () => {
+  it('is sequential, so attachments written in the same batch exist when it runs', () => {
+    const tool = createNotifyTool(
+      () => ({ ok: false, error: 'unused' }) as never,
+      () => ({}) as never,
+    ) as unknown as { executionMode?: string };
+    expect(tool.executionMode).toBe('sequential');
   });
 });

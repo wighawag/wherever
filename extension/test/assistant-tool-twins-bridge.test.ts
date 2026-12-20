@@ -183,6 +183,13 @@ async function assertUntouched(b: Awaited<ReturnType<typeof loadBridge>>, cwd: s
   assert.equal(await turn(b, cwd), undefined, "before_agent_start changed the system prompt");
 }
 
+test("attach_file and assistant_notify are sequential, so a file written in the same batch exists when they run", async () => {
+  const b = await loadBridge();
+  const mode = (n: string) => (b.tools.find((t) => t.name === n) as { executionMode?: string } | undefined)?.executionMode;
+  assert.equal(mode("attach_file"), "sequential");
+  assert.equal(mode("assistant_notify"), "sequential");
+});
+
 test("every twin is registered inactive; not configured leaves tools and prompt untouched", async () => {
   answer = (req) => ({ type: "cli_response", id: req.id, ok: true, result: { assistantFolder: null, timezone: null } });
   const b = await loadBridge();
