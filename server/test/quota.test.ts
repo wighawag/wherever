@@ -1,7 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseClaudeUsage, parseOllamaBalance, readQuota } from '../src/quota-readers.js';
+import {
+  antigravityScope,
+  DEFAULT_ANTIGRAVITY_USER_AGENT,
+  parseAntigravityQuotaSummary,
+  parseClaudeUsage,
+  parseOllamaBalance,
+  pickAntigravityCredential,
+  readQuota,
+} from '../src/quota-readers.js';
 import {
   parseQuotaConfig,
   projectQuota,
@@ -59,6 +67,47 @@ describe('parseOllamaBalance', () => {
   });
 });
 
+describe('parseAntigravityQuotaSummary', () => {
+  it('turns each group into scoped session and weekly windows', () => {
+    expect(parseAntigravityQuotaSummary(fixture('antigravity-quota-summary-documented.json'))).toEqual([
+      { window: 'weekly:Gemini', usedPercent: 4.445237, resetsAt: '2026-06-18T19:29:48.000Z' },
+      { window: 'session:Gemini', usedPercent: 1.74338, resetsAt: '2026-06-17T05:29:48.000Z' },
+      { window: 'weekly:Claude/GPT', usedPercent: 50, resetsAt: '2026-06-18T19:29:48.000Z' },
+      // No remainingFraction: proto3 left out a zero, so nothing is left.
+      { window: 'session:Claude/GPT', usedPercent: 100, resetsAt: '2026-06-17T05:29:48.000Z' },
+    ]);
+  });
+
+  it('is empty for garbage and skips buckets without a window', () => {
+    expect(parseAntigravityQuotaSummary('nope')).toEqual([]);
+    expect(parseAntigravityQuotaSummary({ groups: [{ displayName: 'X', buckets: [{ remainingFraction: 1 }] }] })).toEqual(
+      [],
+    );
+  });
+
+  it('names a scope from the display name, else the bucket id', () => {
+    expect(antigravityScope('Gemini Models')).toBe('Gemini');
+    expect(antigravityScope('Claude and GPT models')).toBe('Claude/GPT');
+    expect(antigravityScope(undefined, 'gemini-weekly')).toBe('Gemini');
+    expect(antigravityScope('', undefined)).toBeUndefined();
+  });
+});
+
+describe('pickAntigravityCredential', () => {
+  it('takes the first enabled Antigravity file', () => {
+    expect(
+      pickAntigravityCredential({
+        files: [
+          { provider: 'claude', auth_index: 'a' },
+          { provider: 'antigravity', auth_index: 'b', disabled: true, project_id: 'p0' },
+          { provider: 'antigravity', auth_index: 'c', project_id: 'aicode-consumers' },
+        ],
+      }),
+    ).toEqual({ authIndex: 'c', projectId: 'aicode-consumers' });
+    expect(pickAntigravityCredential({ files: [] })).toBeUndefined();
+  });
+});
+
 describe('readQuota', () => {
   it('sends the proxy secret as x-api-key to /api/oauth/usage', async () => {
     let seen: { url: string; headers: Record<string, string> } | undefined;
@@ -88,6 +137,135 @@ describe('readQuota', () => {
     });
     expect(seen?.url).toBe('https://ollama.com/api/balance');
     expect(seen?.headers.authorization).toBe(`Bearer ${SECRET}`);
+  });
+
+  it('asks CLIProxyAPI to send Google the summary call with the credential token', async () => {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const r = await readQuota({
+      source: 'cliproxyapi-antigravity',
+      secret: SECRET,
+      fetch: async (url, init) => {
+        calls.push({ url, init });
+        if (url.endsWith('/v0/management/auth-files')) {
+          return new Response(
+            JSON.stringify({ files: [{ provider: 'antigravity', auth_index: '7', project_id: 'proj-1' }] }),
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            status_code: 200,
+            header: {},
+            body: JSON.stringify(fixture('antigravity-quota-summary-documented.json')),
+          }),
+        );
+      },
+    });
+    expect(calls.map((c) => c.url)).toEqual([
+      'http://127.0.0.1:8317/v0/management/auth-files',
+      'http://127.0.0.1:8317/v0/management/api-call',
+    ]);
+    expect((calls[0]!.init!.headers as Record<string, string>).authorization).toBe(`Bearer ${SECRET}`);
+    const sent = JSON.parse(String(calls[1]!.init!.body));
+    expect(sent).toMatchObject({
+      auth_index: '7',
+      method: 'POST',
+      url: 'https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary',
+      header: { Authorization: 'Bearer $TOKEN$', 'User-Agent': DEFAULT_ANTIGRAVITY_USER_AGENT },
+    });
+    expect(JSON.parse(sent.data)).toEqual({ project: 'proj-1' });
+    expect(r).toMatchObject({ ok: true, windows: [{ window: 'weekly:Gemini' }, {}, {}, {}] });
+    expect(r.ok && r.paidEnabled).toBeUndefined();
+  });
+
+  it('falls back to the next host until a Gemini group shows up', async () => {
+    const urls: string[] = [];
+    const r = await readQuota({
+      source: 'cliproxyapi-antigravity',
+      secret: SECRET,
+      fetch: async (url, init) => {
+        if (url.endsWith('/auth-files')) {
+          return new Response(JSON.stringify({ files: [{ provider: 'antigravity', auth_index: '1', project_id: 'p' }] }));
+        }
+        const target = JSON.parse(String(init!.body)).url as string;
+        urls.push(target);
+        if (target.includes('daily-')) {
+          return new Response(
+            JSON.stringify({
+              status_code: 200,
+              body: JSON.stringify({
+                groups: [{ displayName: 'Claude', buckets: [{ window: '5h', remainingFraction: 1, resetTime: '2026-06-17T05:29:48Z' }] }],
+              }),
+            }),
+          );
+        }
+        return new Response(JSON.stringify({ status_code: 403, body: `nope ${SECRET}` }));
+      },
+    });
+    expect(urls).toHaveLength(2);
+    expect(r).toMatchObject({ ok: true, windows: [{ window: 'session:Claude', usedPercent: 0 }] });
+  });
+
+  it('keeps the windows of the first host when the second one times out', async () => {
+    const r = await readQuota({
+      source: 'cliproxyapi-antigravity',
+      secret: SECRET,
+      fetch: async (url, init) => {
+        if (url.endsWith('/auth-files')) {
+          return new Response(JSON.stringify({ files: [{ provider: 'antigravity', auth_index: '1', project_id: 'p' }] }));
+        }
+        if (!(JSON.parse(String(init!.body)).url as string).includes('daily-')) {
+          throw Object.assign(new Error('slow'), { name: 'TimeoutError' });
+        }
+        return new Response(
+          JSON.stringify({
+            status_code: 200,
+            body: JSON.stringify({
+              groups: [{ displayName: 'Claude', buckets: [{ window: 'weekly', remainingFraction: 0.25, resetTime: '2026-06-17T05:29:48Z' }] }],
+            }),
+          }),
+        );
+      },
+    });
+    expect(r).toMatchObject({ ok: true, windows: [{ window: 'weekly:Claude', usedPercent: 75 }] });
+  });
+
+  it('tries the next host after a timeout, and reports the last failure', async () => {
+    const r = await readQuota({
+      source: 'cliproxyapi-antigravity',
+      secret: SECRET,
+      timeoutMs: 5,
+      fetch: async (url) => {
+        if (url.endsWith('/auth-files')) {
+          return new Response(JSON.stringify({ files: [{ provider: 'antigravity', auth_index: '1', project_id: 'p' }] }));
+        }
+        throw Object.assign(new Error(`slow ${SECRET}`), { name: 'TimeoutError' });
+      },
+    });
+    expect(r).toEqual({ ok: false, error: 'timed out after 5ms' });
+  });
+
+  it('reports a missing project, a Google failure and a refused management key', async () => {
+    const files = (f: unknown) => async (url: string) =>
+      url.endsWith('/auth-files')
+        ? new Response(JSON.stringify({ files: [f] }))
+        : new Response(JSON.stringify({ status_code: 403, body: SECRET }));
+    expect(
+      await readQuota({ source: 'cliproxyapi-antigravity', secret: SECRET, fetch: files({ provider: 'antigravity', auth_index: '1' }) }),
+    ).toEqual({ ok: false, error: 'the Antigravity credential has no project id' });
+    expect(
+      await readQuota({
+        source: 'cliproxyapi-antigravity',
+        secret: SECRET,
+        fetch: files({ provider: 'antigravity', auth_index: '1', project_id: 'p' }),
+      }),
+    ).toEqual({ ok: false, error: 'Google HTTP 403' });
+    expect(
+      await readQuota({
+        source: 'cliproxyapi-antigravity',
+        secret: SECRET,
+        fetch: async () => new Response('', { status: 404 }),
+      }),
+    ).toEqual({ ok: false, error: 'auth-files: HTTP 404' });
   });
 
   it('reports an HTTP failure without the body', async () => {
@@ -259,6 +437,37 @@ describe('QuotaService', () => {
     });
     await svc.poll();
     expect(updates).toHaveLength(1);
+  });
+
+  it('reads a subscription with its own interval only when it is due', async () => {
+    let t = now;
+    const reads: string[] = [];
+    const c = parseQuotaConfig({
+      intervalMinutes: 5,
+      subscriptions: {
+        fast: { source: 'ollama-balance', secret: 'k' },
+        slow: { source: 'cliproxyapi-antigravity', secret: 'k', intervalMinutes: 15, userAgent: 'ua/1' },
+      },
+    })!;
+    expect(c.subscriptions[1]).toMatchObject({ intervalMinutes: 15, userAgent: 'ua/1' });
+    const svc = new QuotaService({
+      config: c,
+      configDir: '/c',
+      now: () => t,
+      onUpdate: () => {},
+      log: () => {},
+      read: async (sub) => {
+        reads.push(sub.name);
+        return { ok: true, windows: [] };
+      },
+    });
+    for (let i = 0; i < 4; i++) {
+      await svc.poll();
+      t += 5 * 60_000 - 1_000; // a round a little early, as a timer may be
+    }
+    expect(reads.filter((r) => r === 'fast')).toHaveLength(4);
+    expect(reads.filter((r) => r === 'slow')).toHaveLength(2);
+    expect(svc.snapshot().subscriptions[1]!.paidEnabled).toBeUndefined();
   });
 });
 

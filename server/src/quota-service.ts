@@ -41,6 +41,13 @@ export interface QuotaSubscriptionConfig {
   /** pi provider names whose models draw on this subscription (`etherplay`, `ollama`). */
   providers: string[];
   windowHours: Record<string, number>;
+  /** `cliproxyapi-antigravity`: the User-Agent of the call to Google. */
+  userAgent?: string;
+  /**
+   * Read this subscription at most this often (minutes), on the next global
+   * round after it is due. Unset: every round.
+   */
+  intervalMinutes?: number;
 }
 
 export interface QuotaConfig {
@@ -81,6 +88,7 @@ export function parseQuotaConfig(raw: unknown): QuotaConfig | null {
         if (typeof h === 'number' && Number.isFinite(h) && h > 0) windowHours[w] = h;
       }
     }
+    const subMinutes = s.intervalMinutes;
     subscriptions.push({
       name,
       label: str(s.label) ?? name,
@@ -90,6 +98,12 @@ export function parseQuotaConfig(raw: unknown): QuotaConfig | null {
       secretFile: str(s.secretFile),
       providers: Array.isArray(s.providers) ? s.providers.filter((p): p is string => typeof p === 'string') : [],
       windowHours,
+      ...(str(s.userAgent) ? { userAgent: str(s.userAgent) } : {}),
+      ...(typeof subMinutes === 'number' && Number.isFinite(subMinutes)
+        ? {
+            intervalMinutes: Math.min(MAX_QUOTA_INTERVAL_MINUTES, Math.max(MIN_QUOTA_INTERVAL_MINUTES, subMinutes)),
+          }
+        : {}),
     });
   }
   if (subscriptions.length === 0 && invalid.length === 0) return null;
@@ -189,6 +203,8 @@ export interface QuotaServiceOptions {
 
 interface SubState {
   readAt: string | null;
+  /** When the last read (good or not) started, for a subscription's own interval. */
+  triedAt?: number;
   error?: string;
   paidEnabled?: boolean;
   windows: { window: string; usedPercent: number | null; resetsAt: string | null }[];
@@ -206,7 +222,9 @@ export class QuotaService {
     this.now = opts.now ?? Date.now;
     this.log = opts.log ?? ((m) => console.warn(m));
     this.read =
-      opts.read ?? ((sub, secret) => readQuota({ source: sub.source, endpoint: sub.endpoint, secret }));
+      opts.read ??
+      ((sub, secret) =>
+        readQuota({ source: sub.source, endpoint: sub.endpoint, secret, userAgent: sub.userAgent }));
     for (const s of opts.config.subscriptions) this.state.set(s.name, { readAt: null, windows: [] });
   }
 
@@ -237,6 +255,17 @@ export class QuotaService {
     await Promise.all(
       this.opts.config.subscriptions.map(async (sub) => {
         const st = this.state.get(sub.name)!;
+        const now = this.now();
+        // A minute of slack, so a 15-minute subscription on a 5-minute round
+        // is read every third round, not every fourth.
+        if (
+          sub.intervalMinutes !== undefined &&
+          st.triedAt !== undefined &&
+          now - st.triedAt < (sub.intervalMinutes - 1) * 60_000
+        ) {
+          return;
+        }
+        st.triedAt = now;
         const secret = resolveQuotaSecret(sub, { configDir: this.opts.configDir, readFile: this.opts.readFile });
         const prevError = st.error;
         if (!secret.ok) {

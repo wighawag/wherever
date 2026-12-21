@@ -1,7 +1,7 @@
 /**
  * Subscription quota in the composer (server quota-service.ts, docs/quota.md):
  * the server reads each configured subscription (Claude through the
- * claude-max-proxy, Ollama cloud) every few minutes and pushes `quota_update`.
+ * claude-max-proxy, Ollama cloud, Google AI Pro through CLIProxyAPI) every few minutes and pushes `quota_update`.
  * The composer shows the chip of the subscription the open session's model
  * draws on (its provider is listed in the subscription's `providers`), beside
  * the context ring: each window's used percent and, once enough of the window
@@ -94,11 +94,13 @@ export interface QuotaChip {
 
 const SHORT: Record<string, string> = {session: '5h', weekly: 'wk'};
 
-function shortName(window: string): string {
+function shortName(window: string, withScope = true): string {
 	const [base, scope] = window.split(':');
 	const s = SHORT[base!] ?? base!;
-	return scope ? `${s} ${scope}` : s;
+	return scope && withScope ? `${s} ${scope}` : s;
 }
+
+const scopeOf = (window: string): string | undefined => window.split(':')[1];
 
 const pct = (n: number) => `${Math.round(n)}%`;
 
@@ -134,8 +136,9 @@ export function agoText(iso: string, now: number): string {
 }
 
 /**
- * Which windows a chip shows: `session` and `weekly`, plus a scoped weekly
- * window (`weekly:Opus`) when the model id names its scope.
+ * Which windows a chip shows: the unscoped ones (`session`, `weekly`), plus a
+ * scoped one (`weekly:Opus`, `session:Claude/GPT`) when the model id names
+ * its scope, or one of its `/`-separated parts.
  */
 function shownWindows(
 	sub: QuotaSubscription,
@@ -144,8 +147,12 @@ function shownWindows(
 	const id = (model ?? '').toLowerCase();
 	return sub.windows.filter((w) => {
 		if (w.usedPercent == null) return false;
-		const [, scope] = w.window.split(':');
-		return scope ? id.includes(scope.toLowerCase()) : true;
+		const scope = scopeOf(w.window);
+		return scope
+			? scope
+					.split('/')
+					.some((p) => p.trim() !== '' && id.includes(p.trim().toLowerCase()))
+			: true;
 	});
 }
 
@@ -181,6 +188,16 @@ export function quotaChip(
 	}
 	let tone: QuotaTone = 'ok';
 	let fraction = 0;
+	// Every shown window in one scope (Antigravity's `session:Gemini` and
+	// `weekly:Gemini`): the scope says nothing the model does not, so drop it.
+	// Only for an all-scoped subscription: a Claude reading with only
+	// `weekly:Opus` known must still say `wk Opus`, not pass for the overall week.
+	const firstScope = scopeOf(shown[0]!.window);
+	const withScope = !(
+		firstScope &&
+		sub.windows.every((w) => scopeOf(w.window)) &&
+		shown.every((w) => scopeOf(w.window) === firstScope)
+	);
 	const parts = shown.map((w) => {
 		const t = toneOf(w);
 		if (RANK[t] > RANK[tone]) tone = t;
@@ -190,7 +207,7 @@ export function quotaChip(
 			Math.round(w.projectedPercent) > Math.round(w.usedPercent ?? 0)
 				? `→${pct(w.projectedPercent)}`
 				: '';
-		return `${shortName(w.window)} ${pct(w.usedPercent ?? 0)}${proj}`;
+		return `${shortName(w.window, withScope)} ${pct(w.usedPercent ?? 0)}${proj}`;
 	});
 	return {label: parts.join(' · '), title, tone, fraction};
 }

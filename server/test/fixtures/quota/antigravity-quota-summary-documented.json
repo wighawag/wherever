@@ -1,0 +1,42 @@
+{
+  "groups": [
+    {
+      "displayName": "Gemini Models",
+      "description": "Shared by every Gemini model",
+      "buckets": [
+        {
+          "bucketId": "gemini-weekly",
+          "displayName": "Weekly Limit",
+          "window": "weekly",
+          "resetTime": "2026-06-18T19:29:48Z",
+          "remainingFraction": 0.95554763
+        },
+        {
+          "bucketId": "gemini-5h",
+          "displayName": "Five Hour Limit",
+          "window": "5h",
+          "resetTime": "2026-06-17T05:29:48Z",
+          "remainingFraction": 0.9825662
+        }
+      ]
+    },
+    {
+      "displayName": "Claude and GPT models",
+      "buckets": [
+        {
+          "bucketId": "3p-weekly",
+          "displayName": "Weekly Limit",
+          "window": "weekly",
+          "resetTime": "2026-06-18T19:29:48Z",
+          "remainingFraction": 0.5
+        },
+        {
+          "bucketId": "3p-5h",
+          "displayName": "Five Hour Limit",
+          "window": "5h",
+          "resetTime": "2026-06-17T05:29:48Z"
+        }
+      ]
+    }
+  ]
+}

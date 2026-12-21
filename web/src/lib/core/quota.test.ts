@@ -119,6 +119,67 @@ describe('quotaChip', () => {
 		expect(chip.title).toContain('HTTP 401');
 	});
 
+	it('picks the scoped group of an all-scoped subscription and drops the shared scope', () => {
+		const sub = {
+			name: 'antigravity',
+			label: 'Antigravity',
+			source: 'cliproxyapi-antigravity',
+			providers: ['antigravity-gemini', 'antigravity-claude'],
+			readAt: null,
+			windows: [
+				{
+					window: 'session:Gemini',
+					usedPercent: 2,
+					resetsAt: inH(3),
+					projectedPercent: null,
+				},
+				{
+					window: 'weekly:Gemini',
+					usedPercent: 4,
+					resetsAt: inH(80),
+					projectedPercent: null,
+				},
+				{
+					window: 'session:Claude/GPT',
+					usedPercent: 100,
+					resetsAt: inH(3),
+					projectedPercent: null,
+				},
+				{
+					window: 'weekly:Claude/GPT',
+					usedPercent: 50,
+					resetsAt: inH(80),
+					projectedPercent: null,
+				},
+			],
+		};
+		expect(
+			quotaChip(sub, 'antigravity-gemini:gemini-4-neon-high', now)!.label,
+		).toBe('5h 2% · wk 4%');
+		const claude = quotaChip(
+			sub,
+			'antigravity-claude:claude-opus-5-5-high',
+			now,
+		)!;
+		expect(claude.label).toBe('5h 100% · wk 50%');
+		expect(claude.tone).toBe('high');
+		expect(quotaChip(sub, 'antigravity-claude:gpt-oss-120b', now)!.label).toBe(
+			'5h 100% · wk 50%',
+		);
+	});
+
+	it('keeps the scope of a lone scoped window in a mixed subscription', () => {
+		const sub = {
+			...snapshot!.subscriptions[0]!,
+			windows: snapshot!.subscriptions[0]!.windows.map((w) =>
+				w.window.includes(':') ? w : {...w, usedPercent: null},
+			),
+		};
+		expect(quotaChip(sub, 'etherplay:claude-opus-5-5', now)!.label).toBe(
+			'wk Opus 10%→20%',
+		);
+	});
+
 	it('is null without a subscription', () => {
 		expect(quotaChip(null, 'x:y', now)).toBeNull();
 	});
