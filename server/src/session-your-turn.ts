@@ -70,9 +70,15 @@
 //   the id resolves to (an unknown id, or a caller without one, marks
 //   nothing). It does not fire the optional push (`onMarked`): the
 //   notification is that push.
-// - a later run that is not the human's leaves the mark alone: the human has
-//   still not read the earlier answer (or the notified session's results).
-// - it is CLEARED by a human reply (a user message from the web or Telegram,
+// - a run starting (`agent_start`) clears any existing mark so a working
+//   session never sits in Needs you. If `assistant_notify` marks a session
+//   while it is mid-run (or right before a presenting run starts), the mark is
+//   deferred until `agent_end` so the session appears in Needs you once it
+//   actually finishes.
+// - a session that already has an open `human_ask` in Needs you
+//   (`hasOpenQuestion`) is not also marked "your turn", avoiding duplicate
+//   entries for the same session.
+// - it is CLEARED by `agent_start` (when a new run begins), by a human reply (a user message from the web or Telegram,
 //   or an answer to one of its shipmates questions from the web or Telegram:
 //   `ShipmatesService`'s `onHumanAnswered`, since that answer carries no web
 //   origin: a shipmates delivery for a non-blocking ask, the tool result for
@@ -317,6 +323,12 @@ export interface YourTurnTrackerOptions {
    */
   markEveryTurn?: (sessionFile: string) => boolean;
   /**
+   * Whether this session already has an open `human_ask` item in Needs you.
+   * When true, `YourTurnTracker` skips marking "your turn" so the session is
+   * never listed twice in Needs you. Absent: never.
+   */
+  hasOpenQuestion?: (sessionFile: string) => boolean;
+  /**
    * The human touched this session: wrote in it (web or Telegram), answered
    * one of its items, or it was marked (listed in Needs you). Remembered by
    * the caller for `markEveryTurn`.
@@ -342,6 +354,10 @@ export class YourTurnTracker {
   private readonly telegramRun = new Set<string>();
   /** Sessions `markNotified` marked during the current run: its notification was the push. */
   private readonly notifiedInRun = new Set<string>();
+  /** Deferred `markNotified` previews waiting for the current run to finish (`agent_end`). */
+  private readonly pendingNotified = new Map<string, string>();
+  /** Idle `markNotified` previews that carry into a presenting run if `agent_start` follows. */
+  private readonly notifiedIdle = new Map<string, string>();
   private readonly now: () => number;
 
   constructor(private readonly opts: YourTurnTrackerOptions) {
@@ -357,8 +373,18 @@ export class YourTurnTracker {
         this.humanRun.delete(file);
         this.telegramRun.delete(file);
         this.notifiedInRun.delete(file);
+        this.pendingNotified.delete(file);
+        const idleNotified = this.notifiedIdle.get(file);
+        this.notifiedIdle.delete(file);
+        const existing = idleNotified !== undefined ? this.opts.store.get(file) : undefined;
+        if (idleNotified !== undefined && existing && !existing.later) {
+          this.pendingNotified.set(file, idleNotified);
+          this.notifiedInRun.add(file);
+        }
       }
       if (this.answeredAtSettle.delete(file)) this.humanRun.add(file);
+      // A working session should not sit in Needs you; it will be re-marked on `agent_end` if appropriate.
+      if (this.opts.store.clear([file])) this.opts.onChange?.();
       return;
     }
     if (type === 'agent_settled') {
@@ -370,6 +396,9 @@ export class YourTurnTracker {
       // it (`turn_end`); after `agent_end` it starts pi's continuation.
       if (this.inRun.has(file)) this.humanRun.add(file);
       else this.answeredAtSettle.add(file);
+      this.notifiedIdle.delete(file);
+      this.pendingNotified.delete(file);
+      this.notifiedInRun.delete(file);
       this.touched(file);
       if (this.opts.store.clear([file])) this.opts.onChange?.();
       return;
@@ -387,11 +416,16 @@ export class YourTurnTracker {
       this.retrying.delete(file);
       this.humanRun.delete(file);
       this.telegramRun.delete(file);
+      this.notifiedInRun.delete(file);
+      this.pendingNotified.delete(file);
       return;
     }
     if (type === 'message_end' && isHumanShipmatesDelivery((event as any).message)) {
       // The human answered one of its items (header): this run's reply is for them.
       this.humanRun.add(file);
+      this.notifiedIdle.delete(file);
+      this.pendingNotified.delete(file);
+      this.notifiedInRun.delete(file);
       this.touched(file);
       if (this.opts.store.clear([file])) this.opts.onChange?.();
       return;
@@ -411,6 +445,9 @@ export class YourTurnTracker {
         this.humanRun.delete(file);
         this.telegramRun.add(file);
       }
+      this.notifiedIdle.delete(file);
+      this.pendingNotified.delete(file);
+      this.notifiedInRun.delete(file);
       this.touched(file);
       // A reply from the human: whatever was waiting has been answered.
       if (this.opts.store.clear([file])) this.opts.onChange?.();
@@ -426,10 +463,17 @@ export class YourTurnTracker {
     const human = this.humanRun.delete(file);
     const telegram = this.telegramRun.delete(file);
     const notified = this.notifiedInRun.delete(file);
-    if (!human && (telegram || !this.everyTurn(file))) return;
+    const pendingPreview = this.pendingNotified.get(file);
+    this.pendingNotified.delete(file);
+    if (this.hasOpenQuestion(file)) return;
+    const every = !telegram && this.everyTurn(file);
+    if (!human && !every && pendingPreview === undefined) return;
     const last = lastAssistantOf((event as any).messages);
-    if (!last || last.aborted) return;
-    const entry = { at: this.now(), preview: previewTail(last.text) };
+    if (last?.aborted) return;
+    if (!last && pendingPreview === undefined) return;
+    const tail = last ? previewTail(last.text) : '';
+    const preview = (human || every) && tail ? tail : (pendingPreview ?? tail);
+    const entry = { at: this.now(), preview };
     this.opts.store.mark(file, entry.at, entry.preview);
     this.touched(file);
     this.opts.onChange?.();
@@ -453,6 +497,14 @@ export class YourTurnTracker {
     }
   }
 
+  private hasOpenQuestion(file: string): boolean {
+    try {
+      return this.opts.hasOpenQuestion?.(file) === true;
+    } catch {
+      return false;
+    }
+  }
+
   private touched(file: string): void {
     try {
       this.opts.onHumanTouched?.(file);
@@ -460,17 +512,24 @@ export class YourTurnTracker {
   }
 
   /**
-   * `assistant_notify` pointed the human at this session (header): mark it now,
-   * the notification's text as the preview. Re-lists, never pushes (the
+   * `assistant_notify` pointed the human at this session (header): mark it when
+   * idle, or defer the mark until `agent_end` when a run is in progress so a
+   * working session does not sit in Needs you. Re-lists, never pushes (the
    * notification already did). `sessionFile` must be the RESOLVED file of the
    * notified session id.
    */
   markNotified(sessionFile: string, text: string): YourTurnView {
     const file = normalizeSessionFile(sessionFile);
     const entry = { at: this.now(), preview: previewHead(text) };
-    this.opts.store.mark(file, entry.at, entry.preview);
-    if (this.inRun.has(file)) this.notifiedInRun.add(file);
     this.touched(file);
+    if (this.inRun.has(file) || this.retrying.has(file)) {
+      this.pendingNotified.set(file, entry.preview);
+      this.notifiedInRun.add(file);
+      return entry;
+    }
+    if (this.hasOpenQuestion(file)) return entry;
+    this.opts.store.mark(file, entry.at, entry.preview);
+    this.notifiedIdle.set(file, entry.preview);
     this.opts.onChange?.();
     return entry;
   }
@@ -483,6 +542,9 @@ export class YourTurnTracker {
   humanAnswered(sessionFile: string): void {
     const file = normalizeSessionFile(sessionFile);
     if (this.inRun.has(file)) this.humanRun.add(file);
+    this.notifiedIdle.delete(file);
+    this.pendingNotified.delete(file);
+    this.notifiedInRun.delete(file);
     this.touched(file);
     if (this.opts.store.clear([file])) this.opts.onChange?.();
   }
@@ -496,6 +558,8 @@ export class YourTurnTracker {
     this.answeredAtSettle.delete(file);
     this.telegramRun.delete(file);
     this.notifiedInRun.delete(file);
+    this.pendingNotified.delete(file);
+    this.notifiedIdle.delete(file);
     this.opts.store.clear([file]);
   }
 }

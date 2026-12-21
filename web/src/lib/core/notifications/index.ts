@@ -1,5 +1,9 @@
 import {createQuestionToasts, readQuestionPush} from './question-toasts';
-import {createUpdateToasts, readUpdatePush} from './update-toasts';
+import {
+	createUpdateToasts,
+	isNeedsYouUpdatePush,
+	readUpdatePush,
+} from './update-toasts';
 import {
 	browserNotifications,
 	createAnsweredNotificationCloser,
@@ -86,12 +90,18 @@ export const answeredNotificationCloser = createAnsweredNotificationCloser({
 
 /**
  * A notification the service worker posted to this (visible, focused) page:
- * a question (`data.kind: 'question'`) goes to the question toasts, anything
- * else (`kind: 'update'`, or no kind from an older server) to the update
+ * a question (`data.kind: 'question'`) goes to the question toasts; an update
+ * that already lives in Needs you (`data.inNeedsYou: true`) is skipped so it
+ * does not duplicate Needs you as a separate toast/bar entry; anything else
+ * (`kind: 'update'`, or no kind from an older server) goes to the update
  * toasts.
  */
 export function receivePushNotification(notification: JSONNotification): void {
 	const question = readQuestionPush(notification);
-	if (question) questionToasts.push(question);
-	else updateToasts.push(readUpdatePush(notification));
+	if (question) {
+		questionToasts.push(question);
+		return;
+	}
+	if (isNeedsYouUpdatePush(notification)) return;
+	updateToasts.push(readUpdatePush(notification));
 }

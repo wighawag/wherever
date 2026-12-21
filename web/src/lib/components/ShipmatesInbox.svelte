@@ -49,7 +49,12 @@
 		...$sessionFolders.folders,
 		...$readOnlySessionFolders.folders,
 	]);
-	let allYourTurn = $derived(yourTurnRows(allFolders));
+	let openQuestionFiles = $derived(
+		new Set(
+			$shipmatesStore.inbox.filter((i) => !i.later).map((i) => i.sessionFile),
+		),
+	);
+	let allYourTurn = $derived(yourTurnRows(allFolders, openQuestionFiles));
 	let starred = $derived(starredRows(allFolders));
 	// The tab's view of both lists: Now shows what is not filed under Later.
 	let items = $derived(

@@ -4,7 +4,7 @@ import { createServer as createHttpsServer, request as httpRequest } from 'node:
 import { connect as netConnect } from 'node:net';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
-import { SessionPool, RELOADING_REFUSAL, getWhereverConfig, getWhereverCertsDir, getWhereverStateDir, detectRemoteRepo, normalizePath, invalidateFolderExistence, type WhereverConfig } from './session-pool.js';
+import { SessionPool, RELOADING_REFUSAL, getWhereverConfig, getWhereverCertsDir, getWhereverStateDir, detectRemoteRepo, normalizePath, normalizeSessionFile, invalidateFolderExistence, type WhereverConfig } from './session-pool.js';
 import { readDrafts, addDraft, deleteDraft, validateDraftInput } from './drafts.js';
 import { canonicalPath, startAssistantFolder } from './assistant-folder.js';
 import { AssistantController } from './assistant-controller.js';
@@ -1625,6 +1625,8 @@ async function main(): Promise<void> {
     markAgentWakes: (file) => yourTurnWhen() !== 'human' && humansOwn(file),
     // `yourTurn.when: "every-turn"`: every finished run of a session the human touched.
     markEveryTurn: (file) => yourTurnWhen() === 'every-turn' && (humanTouchedStore.has(file) || humansOwn(file)),
+    // Never duplicate a session that already has an open `human_ask` in Needs you Now.
+    hasOpenQuestion: (file) => shipmates.available && shipmates.snapshot().inbox.some((i) => !i.later && normalizeSessionFile(i.sessionFile) === file),
     onHumanTouched: (file) => {
       humanTouchedStore.adopt(file);
     },
@@ -1638,6 +1640,7 @@ async function main(): Promise<void> {
           body: entry.preview || 'The session finished its turn.',
           source: folder,
           navigate: tracked?.sessionId ?? '',
+          inNeedsYou: true,
         })
         .then(
           (out) => {

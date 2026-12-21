@@ -2,6 +2,7 @@ import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest';
 import {get} from 'svelte/store';
 import {
 	createUpdateToasts,
+	isNeedsYouUpdatePush,
 	readUpdatePush,
 	splitUpdateTitle,
 	updateAge,
@@ -311,6 +312,25 @@ describe('persistence on this device', () => {
 		m.push(upd('a'));
 		vi.advanceTimersByTime(UPDATE_TOAST_MS);
 		expect(ids(get(m).list)).toEqual(['a']);
+	});
+});
+
+describe('isNeedsYouUpdatePush', () => {
+	it('is true only when data.inNeedsYou is true', () => {
+		expect(
+			isNeedsYouUpdatePush({
+				title: 'Your turn: app',
+				options: {data: {kind: 'update', inNeedsYou: true}},
+			}),
+		).toBe(true);
+		expect(
+			isNeedsYouUpdatePush({
+				title: 'FYI',
+				options: {data: {kind: 'update'}},
+			}),
+		).toBe(false);
+		expect(isNeedsYouUpdatePush({title: 'FYI', options: {}})).toBe(false);
+		expect(isNeedsYouUpdatePush(null)).toBe(false);
 	});
 });
 

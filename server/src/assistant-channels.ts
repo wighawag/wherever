@@ -127,6 +127,13 @@ export interface ChannelNotification {
    * `body`.
    */
   question?: { options: string[]; itemId?: string; text?: string };
+  /**
+   * True when this notification also marks the session in Needs you ("your
+   * turn"). Web Push still delivers it as a background system notification,
+   * while an open foreground page skips the redundant update toast and updates
+   * list because Needs you already shows it.
+   */
+  inNeedsYou?: boolean;
 }
 
 /** How one attached file went out on a channel (`status` is the channel's own word: `document`, `missing`, ...). */

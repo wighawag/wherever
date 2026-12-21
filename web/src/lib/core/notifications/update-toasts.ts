@@ -61,6 +61,17 @@ type ListStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 let made = 0;
 
 /**
+ * True when an update push also created a Needs you entry on the server
+ * (`data.inNeedsYou: true`, set for `yourTurn` pushes and `assistant_notify`
+ * with `markYourTurn: true`). Background OS/Telegram pushes still fire, while
+ * an open foreground page skips the redundant update toast and updates list.
+ */
+export function isNeedsYouUpdatePush(n: unknown): boolean {
+	const x = n as {options?: {data?: {inNeedsYou?: unknown}}} | null | undefined;
+	return x?.options?.data?.inNeedsYou === true;
+}
+
+/**
  * A notification the service worker posted (`{title, options}`), read as an
  * update. The tag is its id (so a re-push of the same one is ignored); an
  * older server sent none, so one is made up.

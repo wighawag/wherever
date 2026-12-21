@@ -51,7 +51,9 @@ export interface VapidKeys {
  * (its item, and when the server sent it, since `Notification.timestamp` is
  * missing on some browsers), or any other notification.
  */
-export type PushNotificationData = { kind: 'question'; itemId: string; sentAt: number } | { kind: 'update' };
+export type PushNotificationData =
+  | { kind: 'question'; itemId: string; sentAt: number }
+  | { kind: 'update'; inNeedsYou?: true };
 
 /** The service worker's declarative payload (`DeclarativePushNotification` in web/src/service-worker/index.ts). */
 export interface DeclarativePushPayload {
@@ -475,7 +477,7 @@ export function webPushPayload(n: ChannelNotification, now: number = Date.now())
       body: n.body,
       navigate,
       tag: `update-${crypto.randomUUID()}`,
-      data: { kind: 'update' },
+      data: n.inNeedsYou ? { kind: 'update', inNeedsYou: true } : { kind: 'update' },
     },
   };
 }

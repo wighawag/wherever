@@ -34,6 +34,7 @@ export interface YourTurnSessionLike {
 	name?: string;
 	firstMessage: string;
 	closed?: boolean;
+	isWorking?: boolean;
 	yourTurn?: YourTurnMark;
 }
 
@@ -48,18 +49,20 @@ export interface YourTurnRow<S extends YourTurnSessionLike> {
 
 /**
  * The marked sessions of the listing, most recent first, each once (a session
- * listed in both the main and the read-only list counts once). A closed
- * session is left out (closing clears the mark on the server; this covers the
- * moment before the re-list).
+ * listed in both the main and the read-only list counts once). Closed sessions,
+ * currently working sessions (`isWorking`), and sessions that already have an
+ * open `human_ask` question in Needs you (`openQuestionFiles`) are left out.
  */
 export function yourTurnRows<S extends YourTurnSessionLike>(
 	folders: Iterable<{name: string; sessions: S[]}>,
+	openQuestionFiles?: ReadonlySet<string>,
 ): YourTurnRow<S>[] {
 	const seen = new Set<string>();
 	const rows: YourTurnRow<S>[] = [];
 	for (const f of folders) {
 		for (const s of f.sessions) {
-			if (!s.yourTurn || s.closed || seen.has(s.path)) continue;
+			if (!s.yourTurn || s.closed || s.isWorking || seen.has(s.path)) continue;
+			if (openQuestionFiles?.has(s.path)) continue;
 			seen.add(s.path);
 			rows.push({
 				session: s,

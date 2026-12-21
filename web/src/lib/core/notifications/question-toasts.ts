@@ -273,7 +273,7 @@ export function createQuestionToasts(
 		if (known(p.itemId)) return;
 		const found = latest?.inbox.find((i) => i.id === p.itemId);
 		if (found) {
-			admit(fromItem(found));
+			if (!found.later) admit(fromItem(found));
 			return;
 		}
 		const timer = setTimeout(() => {
@@ -291,7 +291,11 @@ export function createQuestionToasts(
 	function shipmates(state: ShipmatesState) {
 		latest = state;
 		if (!isGood(state)) return;
-		const byId = new Map(state.inbox.map((i) => [i.id, i]));
+		// Items filed under Later are no longer in Now: drop them from the toast,
+		// queue and slim bar just like answered ones.
+		const byId = new Map(
+			state.inbox.filter((i) => !i.later).map((i) => [i.id, i]),
+		);
 		// Resolve the pushes waiting for this snapshot: found or dropped.
 		const resolved: Entry[] = [];
 		for (const [id, p] of [...pending]) {

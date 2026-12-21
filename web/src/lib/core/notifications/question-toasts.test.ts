@@ -363,6 +363,47 @@ describe('persistence of the bar', () => {
 		storage = memoryStorage({[QUESTION_BAR_KEY]: '[1,"x"]'});
 		expect(get(make()).bar).toEqual(['x']);
 	});
+
+	it('moving a question to Later clears it from the toast, queue and bar, and ignores pushes for already-Later items', () => {
+		const m = make();
+		const q1 = item('h_1');
+		const q2 = item('h_2');
+		const q3 = item('h_3');
+		m.shipmates(snap([q1, q2, q3]));
+		m.push(push('h_1'));
+		m.push(push('h_2'));
+		m.push(push('h_3'));
+		expect(get(m).toast?.id).toBe('h_1');
+		expect(get(m).more).toBe(2);
+
+		// Move queued h_3 to Later: drops from queue without disturbing h_1.
+		m.shipmates(snap([q1, q2, {...q3, later: true}]));
+		expect(get(m).toast?.id).toBe('h_1');
+		expect(get(m).more).toBe(1);
+
+		// Move active h_1 to Later: drops from toast and advances to h_2.
+		m.shipmates(snap([{...q1, later: true}, q2, {...q3, later: true}]));
+		expect(get(m).toast?.id).toBe('h_2');
+		expect(get(m).more).toBe(0);
+		expect(get(m).bar).toEqual([]);
+
+		// Fold h_2 into the bar, then move it to Later: drops from bar too.
+		m.fold('h_2');
+		expect(get(m).bar).toEqual(['h_2']);
+		m.shipmates(
+			snap([
+				{...q1, later: true},
+				{...q2, later: true},
+				{...q3, later: true},
+			]),
+		);
+		expect(get(m).bar).toEqual([]);
+
+		// Pushing an item that is already in Later does nothing.
+		m.push(push('h_1'));
+		expect(get(m).toast).toBeNull();
+		expect(get(m).bar).toEqual([]);
+	});
 });
 
 describe('readQuestionPush', () => {

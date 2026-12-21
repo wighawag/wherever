@@ -681,11 +681,16 @@
 	// amber is showing. It needs no shipmates, so Needs you shows for it too.
 	// Rows filed under Needs you's Later tab do not count; they still keep the
 	// panel available (`yourTurnAll`), as starred sessions do (its Starred tab).
+	let openQuestionFiles = $derived(
+		new Set(
+			$shipmatesStore.inbox.filter((i) => !i.later).map((i) => i.sessionFile),
+		),
+	);
 	let yourTurnAll = $derived(
-		yourTurnRows([
-			...$sessionFolders.folders,
-			...$readOnlySessionFolders.folders,
-		]),
+		yourTurnRows(
+			[...$sessionFolders.folders, ...$readOnlySessionFolders.folders],
+			openQuestionFiles,
+		),
 	);
 	let yourTurnCount = $derived(yourTurnAll.filter((r) => !r.later).length);
 	// Needs you's Now count (open questions plus your-turn sessions) outside the

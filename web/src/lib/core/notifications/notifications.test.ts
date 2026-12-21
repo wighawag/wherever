@@ -1,5 +1,11 @@
 import {describe, it, expect} from 'vitest';
-import {openNotificationTarget, type NavigationTarget} from './index';
+import {get} from 'svelte/store';
+import {
+	openNotificationTarget,
+	receivePushNotification,
+	updateToasts,
+	type NavigationTarget,
+} from './index';
 
 // The FOREGROUND click of an in-app notification (a push that arrived while the
 // app was visible and focused, so the service worker posted it to the page
@@ -75,5 +81,31 @@ describe('openNotificationTarget', () => {
 			'https://me.example/other/#x',
 			'https://elsewhere.example/#x',
 		]);
+	});
+});
+
+describe('receivePushNotification', () => {
+	it('skips update pushes that already live in Needs you, while keeping plain updates', () => {
+		receivePushNotification({
+			title: 'Your turn: app',
+			options: {
+				body: 'Finished',
+				tag: 'update-needs-you',
+				data: {kind: 'update', inNeedsYou: true, navigate: '/#s1'},
+			},
+		});
+		expect(get(updateToasts).toast).toBeNull();
+		expect(get(updateToasts).list).toEqual([]);
+
+		receivePushNotification({
+			title: 'Test notification',
+			options: {
+				body: 'Hello',
+				tag: 'update-plain',
+				data: {kind: 'update', navigate: '/#'},
+			},
+		});
+		expect(get(updateToasts).toast?.id).toBe('update-plain');
+		updateToasts.dismiss('update-plain');
 	});
 });

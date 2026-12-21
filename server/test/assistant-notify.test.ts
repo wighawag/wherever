@@ -92,8 +92,16 @@ describe('notifyOp', () => {
     const { backend, sent } = fakeBackend();
     const r = await notifyOp(backend, { sessionId: 'coding-session', cwd: '/home/u/code/my-app', sessionFile: '/s/c.jsonl' }, { title: ' Deploy ', body: 'done' });
     expect(r.ok).toBe(true);
-    expect(sent).toEqual([{ title: 'Deploy', body: 'done', source: 'my-app', navigate: 'coding-session' }]);
+    expect(sent).toEqual([{ title: 'Deploy', body: 'done', source: 'my-app', navigate: 'coding-session', inNeedsYou: true }]);
     expect((r as { text: string }).text).toContain('webpush (1 device)');
+  });
+
+  it('omits inNeedsYou when markYourTurn is false or there is no target session', async () => {
+    const { backend, sent } = fakeBackend();
+    await notifyOp(backend, { sessionId: 'coding-session', cwd: '/home/u/code/my-app', sessionFile: '/s/c.jsonl' }, { title: 'FYI', body: 'done', markYourTurn: false });
+    await notifyOp(backend, { sessionId: null, cwd: '/home/u/code/my-app' }, { title: 'FYI', body: 'done' });
+    expect(sent[0].inNeedsYou).toBeUndefined();
+    expect(sent[1].inNeedsYou).toBeUndefined();
   });
 
   it('from an isolated job session, opens that job session (it holds the result) and names the job origin folder', async () => {

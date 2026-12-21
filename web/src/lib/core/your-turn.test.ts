@@ -84,6 +84,30 @@ describe('yourTurnRows', () => {
 		]);
 	});
 
+	it('skips working sessions and sessions that already have an open question', () => {
+		const working = s({
+			path: '/s/work.jsonl',
+			id: 'w',
+			isWorking: true,
+			yourTurn: {at: 10, preview: 'old'},
+		});
+		const asking = s({
+			path: '/s/ask.jsonl',
+			id: 'ask',
+			yourTurn: {at: 9, preview: 'also asked'},
+		});
+		const idle = s({
+			path: '/s/idle.jsonl',
+			id: 'idle',
+			yourTurn: {at: 8, preview: 'ready'},
+		});
+		const rows = yourTurnRows(
+			[{name: 'app', sessions: [working, asking, idle]}],
+			new Set(['/s/ask.jsonl']),
+		);
+		expect(rows.map((r) => r.session.id)).toEqual(['idle']);
+	});
+
 	it('lists agent-started sessions too (an isolated job that notified), though the main list hides them', () => {
 		const job = {
 			...s({

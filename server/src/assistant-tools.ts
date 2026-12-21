@@ -502,7 +502,15 @@ export async function notifyOp(backend: AssistantNotifyBackend, caller: Assistan
   });
   const source = notifySource(caller.cwd, target.job);
   // No tap target (a caller without a session id): an empty `navigate` opens the main screen.
-  const outcome = await backend.notify({ title, body, source, navigate: target.sessionId ?? '', ...(files.length ? { files } : {}) });
+  const willMark = markYourTurn && !!target.sessionId;
+  const outcome = await backend.notify({
+    title,
+    body,
+    source,
+    navigate: target.sessionId ?? '',
+    ...(files.length ? { files } : {}),
+    ...(willMark ? { inNeedsYou: true } : {}),
+  });
   if (!outcome.ok) {
     // Nothing delivered (e.g. Telegram not set up and no device subscribed): still
     // mark the tap target, so the notification waits in Needs you; the agent is

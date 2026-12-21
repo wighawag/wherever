@@ -293,4 +293,11 @@ describe('the Web Push channel (temp state dir, push service mocked at HTTP)', (
     expect(validateSubscription({ ...good, keys: { p256dh: 'AAAA', auth: good.keys.auth } }).ok).toBe(false);
     expect(validateSubscription({ endpoint: good.endpoint }).ok).toBe(false);
   });
+
+  it('webPushPayload marks inNeedsYou on update pushes only when requested', () => {
+    const plain = webPushPayload({ title: 'FYI', body: 'b', source: 'app', navigate: 's1' });
+    expect(plain.notification.data).toEqual({ kind: 'update' });
+    const marked = webPushPayload({ title: 'Your turn', body: 'b', source: 'app', navigate: 's1', inNeedsYou: true });
+    expect(marked.notification.data).toEqual({ kind: 'update', inNeedsYou: true });
+  });
 });

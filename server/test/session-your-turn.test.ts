@@ -165,10 +165,10 @@ describe('YourTurnTracker', () => {
     tracker.onEvent(F, delivery(['agent']), null);
     tracker.onEvent(F, reply('Spike 6 is done.'), null);
     expect(store.get(F)?.preview).toBe('Spike 6 is done.');
-    // A later agent delivery keeps the earlier mark (not a human reply) and re-marks at the end.
+    // A later agent delivery clears the old mark while working and re-marks at the end.
     tracker.onEvent(F, start, null);
     tracker.onEvent(F, boundary(['human-relayed']), null);
-    expect(store.get(F)?.preview).toBe('Spike 6 is done.');
+    expect(store.get(F)).toBeUndefined();
     tracker.onEvent(F, reply('Spike 9 revised.'), null);
     expect(store.get(F)?.preview).toBe('Spike 9 revised.');
     // At settle: carried into the continuation.
@@ -236,16 +236,80 @@ describe('YourTurnTracker', () => {
     expect(store.get(F)).toBeUndefined();
   });
 
-  it('no second push when assistant_notify already marked the session during the run', () => {
+  it('no second push when assistant_notify already marked the session during the run, and defers the mark until agent_end', () => {
     tracker = new YourTurnTracker({ store, now: () => 42, onMarked: (f) => marked.push(f), markEveryTurn: () => true });
     tracker.onEvent(F, start, null);
     tracker.markNotified(F, 'Please push spike/verity');
+    // Still working: not in Needs you yet.
+    expect(store.get(F)).toBeUndefined();
     tracker.onEvent(F, reply('Your action: push'), null);
     expect(store.get(F)?.preview).toBe('Your action: push');
+    expect(marked).toEqual([]);
+    // Empty final assistant text falls back to the notification preview.
+    tracker.onEvent(F, start, null);
+    tracker.markNotified(F, 'Build done');
+    tracker.onEvent(F, reply('   '), null);
+    expect(store.get(F)?.preview).toBe('Build done');
     expect(marked).toEqual([]);
     // The next run pushes again.
     tracker.onEvent(F, start, null);
     tracker.onEvent(F, reply('next'), null);
+    expect(marked).toEqual([F]);
+  });
+
+  it('markNotified during a non-human run or auto-retry backoff defers and marks on agent_end without a second push', () => {
+    // Non-human run (default `yourTurn.when: "human"`).
+    tracker.onEvent(F, start, null);
+    tracker.markNotified(F, 'Scheduled report ready');
+    expect(store.get(F)).toBeUndefined();
+    tracker.onEvent(F, reply('internal wrap-up'), null);
+    expect(store.get(F)?.preview).toBe('Scheduled report ready');
+    expect(marked).toEqual([]);
+
+    // Auto-retry backoff (`willRetry: true` -> markNotified -> retry agent_start -> agent_end).
+    store.clear([F]);
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, ev({ type: 'agent_end', willRetry: true, messages: [] }), null);
+    tracker.markNotified(F, 'Retrying report');
+    expect(store.get(F)).toBeUndefined();
+    tracker.onEvent(F, start, null);
+    expect(store.get(F)).toBeUndefined();
+    tracker.onEvent(F, reply('done after retry'), null);
+    expect(store.get(F)?.preview).toBe('Retrying report');
+    expect(marked).toEqual([]);
+  });
+
+  it('dismissing or filing an idle markNotified under Later does not resurrect it on a subsequent non-human run', () => {
+    tracker.markNotified(F, 'Old notice');
+    expect(store.clear([F])).toBe(true);
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, reply('background wake'), null);
+    expect(store.get(F)).toBeUndefined();
+
+    tracker.markNotified(F, 'Deferred notice');
+    expect(store.setLater(F, true)).toBe(true);
+    tracker.onEvent(F, start, null);
+    tracker.onEvent(F, reply('background wake'), null);
+    expect(store.get(F)).toBeUndefined();
+  });
+
+  it('hasOpenQuestion: skips marking yourTurn (and pushing) when the session already has an open human_ask', () => {
+    let open = true;
+    tracker = new YourTurnTracker({
+      store,
+      now: () => 42,
+      onMarked: (f) => marked.push(f),
+      markEveryTurn: () => true,
+      hasOpenQuestion: () => open,
+    });
+    run('none', reply('Waiting on your answer.'));
+    expect(store.get(F)).toBeUndefined();
+    expect(marked).toEqual([]);
+    tracker.markNotified(F, 'Please answer');
+    expect(store.get(F)).toBeUndefined();
+    open = false;
+    run('none', reply('All done now.'));
+    expect(store.get(F)?.preview).toBe('All done now.');
     expect(marked).toEqual([F]);
   });
 
@@ -278,31 +342,36 @@ describe('YourTurnTracker', () => {
     expect(store.get(F)).toBeUndefined();
   });
 
-  it('keeps the mark through a later run that is not the human, and clears it on a human reply', () => {
+  it('clears the mark when a new run starts (working sessions are not in Needs you)', () => {
     run('none');
-    tracker.onEvent(F, start, null);
-    tracker.onEvent(F, reply('a shipmates wake'), null);
     expect(store.get(F)?.preview).toBe('Shall I release?');
     tracker.onEvent(F, start, null);
-    tracker.onEvent(F, user, 'telegram');
+    expect(store.get(F)).toBeUndefined();
+    tracker.onEvent(F, reply('a shipmates wake'), null);
     expect(store.get(F)).toBeUndefined();
   });
 
-  it('markNotified (assistant_notify): marks now with the body, re-lists, never pushes, and clears like any mark', () => {
+  it('markNotified (assistant_notify): marks when idle, carries through a presenting run, never pushes, and clears on reply/forget', () => {
     expect(tracker.markNotified(F, 'Your  quota-harvest\nresults are ready.')).toEqual({ at: 42, preview: 'Your quota-harvest results are ready.' });
     expect(store.get(F)).toEqual({ at: 42, preview: 'Your quota-harvest results are ready.' });
     expect(changes).toBe(1);
     // The notification is the push: the optional "your turn" push does not fire.
     expect(marked).toEqual([]);
     expect(new YourTurnStore().get(F)?.preview).toBe('Your quota-harvest results are ready.');
-    // A later run that is not the human's (the session presenting, a shipmates wake, a job) leaves it.
-    run('schedule:j1', reply('presented'));
-    run(null, reply('woke'));
+    // A presenting run starting right after clears while working, then restores the notification mark on end.
+    tracker.onEvent(F, start, null);
+    expect(store.get(F)).toBeUndefined();
+    tracker.onEvent(F, user, 'schedule:j1');
+    tracker.onEvent(F, reply('presented'), 'schedule:j1');
     expect(store.get(F)?.preview).toBe('Your quota-harvest results are ready.');
-    // A human reply clears it.
+    expect(marked).toEqual([]);
+    // A human reply clears it, and the reply's finished turn pushes normally.
     tracker.onEvent(F, start, null);
     tracker.onEvent(F, user, 'none');
     expect(store.get(F)).toBeUndefined();
+    tracker.onEvent(F, reply('follow-up answer'), 'none');
+    expect(store.get(F)?.preview).toBe('follow-up answer');
+    expect(marked).toEqual([F]);
     // So does forget (delete), and the store's clear (the X, close, an answered question).
     tracker.markNotified(F, 'again');
     tracker.forget(F);
