@@ -143,7 +143,7 @@ describe('assistant tool twin ops (cli_request)', () => {
 
     const n = await router.handle(req('notify', { title: 'Deploy finished', body: 'all green' }), caller);
     expect(n).toMatchObject({ ok: true, result: { text: expect.stringContaining('opens session cli-1') } });
-    expect(notified).toEqual([{ title: 'Deploy finished', body: 'all green', source: 'code', navigate: 'cli-1' }]);
+    expect(notified).toEqual([{ title: 'Deploy finished', body: 'all green', source: 'code', navigate: 'cli-1', inNeedsYou: true }]);
   });
 
   it('a caller the pool no longer tracks (no cwd) is refused rather than stamped with a blank origin', async () => {

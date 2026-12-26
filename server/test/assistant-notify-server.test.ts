@@ -222,7 +222,7 @@ describe('assistant_notify and Web Push (real server)', () => {
         body: 'all green',
         navigate: `/#${coding.sessionId}`,
         tag: expect.stringMatching(/^update-/),
-        data: { kind: 'update' },
+        data: { kind: 'update', inNeedsYou: true },
       },
     };
     for (const [d, p] of [
@@ -268,7 +268,7 @@ describe('assistant_notify and Web Push (real server)', () => {
         body: 'red',
         navigate: jobNavigate,
         tag: expect.stringMatching(/^update-/),
-        data: { kind: 'update' },
+        data: { kind: 'update', inNeedsYou: true },
       });
     }
     // The tap target is the job's own session: listed (agent-started, in
