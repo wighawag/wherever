@@ -112,12 +112,13 @@ Sessions need a model, and a model needs a provider you can use: a subscription 
   ```bash
   wherever login              # pick a provider, then sign in or paste an API key
   wherever login anthropic    # or name it (add --oauth or --api-key to skip the question)
+  wherever login --endpoint   # add a gateway, a proxy or a local server (see below)
   wherever model              # list the models you can use, and pick the default
   wherever providers          # what is configured, and how
   wherever logout anthropic   # remove a stored credential
   ```
 
-**A gateway, a proxy or a local server** that speaks the OpenAI or Anthropic API (AIReiter, LiteLLM, Ollama, LM Studio, vLLM, ...): in Settings, **Model providers**, choose **+ Add a compatible endpoint**. Give it a name, the base URL, the API it speaks and your key, then pick its models (**Fetch from the endpoint** lists them when the endpoint can). It becomes a custom provider in pi's `models.json`; the key goes to `auth.json`, never into `models.json`. Edit and Remove are next to it in the list.
+**A gateway, a proxy or a local server** that speaks the OpenAI or Anthropic API (AIReiter, LiteLLM, Ollama, LM Studio, vLLM, ...): in Settings, **Model providers**, choose **+ Add a compatible endpoint**. Give it a name, the base URL, the API it speaks and your key, then pick its models (**Fetch from the endpoint** lists them when the endpoint can). It becomes a custom provider in pi's `models.json`; the key goes to `auth.json`, never into `models.json`. Edit and Remove are next to it in the list. From a terminal, `wherever login --endpoint` (also the last entry of the `wherever login` list) asks the same questions and adds it the same way; `wherever login --endpoint ID` changes one, and `wherever logout --endpoint ID` removes it with its key.
 
 A sign-in started from a phone or another computer works too. When the provider offers a device code or a copy-code login (labelled "headless"), use it. With a browser login, the provider's page ends on a `http://localhost/...` address that does not load: that is expected, so copy that address and paste it into the box shown with the sign-in.
 

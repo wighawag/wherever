@@ -76,7 +76,7 @@ import {
 import { runConfigCommand } from './commands/config.js';
 import { LoginFlows, describeProviders, storeApiKey } from './provider-auth.js';
 import { catalogThinkingMetadataEnabled, EndpointError, listEndpoints, probeEndpointModels, removeEndpoint, upsertEndpoint, validateEndpoint, ENDPOINT_APIS, type EndpointApi } from './model-endpoints.js';
-import { runLoginCommand } from './commands/login.js';
+import { printExtensionProviders, runLoginCommand } from './commands/login.js';
 import { getWhereverConfigDir, getWhereverConfigPath } from './config-dir.js';
 import { parseQuotaConfig, QuotaService } from './quota-service.js';
 import { ShipmatesService, type ShipmatesNotifyOutcome } from './shipmates-service.js';
@@ -6002,6 +6002,10 @@ function dispatch(): void {
           process.exitCode = 1;
         },
       );
+      return;
+    case 'extension-providers':
+      // Internal: `wherever login --endpoint` reads it, then kills it.
+      printExtensionProviders().catch(() => process.exit(1));
       return;
     case 'login':
     case 'logout':

@@ -234,6 +234,8 @@ export function upsertEndpoint(
   input: EndpointInput,
   opts: {
     replace?: boolean;
+    /** On an update, leave these as they are on the models already there (they may differ per model). */
+    keep?: { images?: boolean; reasoning?: boolean };
     now?: Date;
     /** Pi's built-in models, used to keep model-specific request behavior on a proxy. */
     knownModels?: readonly ThinkingMetadataModel[];
@@ -254,11 +256,16 @@ export function upsertEndpoint(
     for (const m of existing.models as Record<string, unknown>[]) if (typeof m?.id === 'string') oldModels.set(m.id, m);
   }
   entry.models = input.models.map((id) => {
-    const m: Record<string, unknown> = { ...(oldModels.get(id) ?? {}), id };
-    if (input.images) m.input = ['text', 'image'];
-    else delete m.input;
-    if (input.reasoning) m.reasoning = true;
-    else delete m.reasoning;
+    const old = oldModels.get(id);
+    const m: Record<string, unknown> = { ...(old ?? {}), id };
+    if (!(old && opts.keep?.images)) {
+      if (input.images) m.input = ['text', 'image'];
+      else delete m.input;
+    }
+    if (!(old && opts.keep?.reasoning)) {
+      if (input.reasoning) m.reasoning = true;
+      else delete m.reasoning;
+    }
     if (input.contextWindow) m.contextWindow = input.contextWindow;
     if (input.maxTokens) m.maxTokens = input.maxTokens;
     return m;
