@@ -133,9 +133,11 @@ describe('POST and GET /sessions/widget-state', () => {
   it('refuses what is not a session, and does not exist while widgets are off', async () => {
     expect((await post({ sessionFile: '/etc/passwd.jsonl' })).status).toBe(400);
     expect((await post({ state: 'no' })).status).toBe(400);
+    expect(await (await fetch(route(), { method: 'POST', body: '{}' })).text()).toContain('Missing widget name');
     configure({});
-    // Like any unknown address: the web app's page, not an answer.
+    // Like any unknown address: the web app's page, or nothing where it is not
+    // built. Never an answer of the route, which has an error for this.
     const off = await fetch(route(), { method: 'POST', body: '{}' });
-    expect(off.headers.get('content-type')).not.toContain('json');
+    expect(await off.text()).not.toContain('Missing widget name');
   });
 });
