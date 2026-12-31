@@ -22,6 +22,9 @@ export default defineConfig({
   test: {
     maxWorkers: MAX_TEST_WORKERS,
     minWorkers: 1,
+    // Only the widget frame tests use `concurrent`: many short waits in one
+    // browser, hardly any CPU.
+    maxConcurrency: 12,
     // Isolation from the real home (and from an ambient wherever unit's
     // WHEREVER_CONFIG_DIR / WHEREVER_STATE_DIR): one temp root per run plus a
     // guard that the real ~/.wherever is unchanged, then a fresh HOME for every

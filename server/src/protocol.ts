@@ -415,4 +415,7 @@ export type ServerMessage =
   // Server -> every dashboard: the subscription quota readings (quota-service.ts),
   // on connect and after every poll. Never sent when `quota` is not configured.
   | ({ type: 'quota_update' } & QuotaSnapshot)
+  // Server -> every dashboard: a widget saved something (widget-state.ts). `by`
+  // is the page that did, which has it already. Only while widgets are on.
+  | { type: 'widget_state'; sessionFile: string; name: string; rev: number; by: string }
   | { type: 'pong'; timestamp: number };

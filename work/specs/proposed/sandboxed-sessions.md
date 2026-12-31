@@ -129,15 +129,15 @@ Only HTTP, HTTPS and DNS work. SSH and raw TCP are off.
 
 ### Package
 
-`sandbox/` in this repository's workspace, published as `@wherever-dev/sandbox` with a `wherever-sandbox` command (`run`, `new`, `export`, `list`, `rm`, `doctor`). It has its own changeset mapping. `package.nix` for wherever does not include it; it gets its own Nix package. `AGENTS.md` (changeset mapping, Shipping) and `CONTEXT.md` are updated with it.
+Its own repository, published as `@wherever-dev/sandbox` with a `wherever-sandbox` command (`run`, `new`, `export`, `list`, `rm`, `doctor`), its own releases and its own Nix package. No VM code or dependency ever enters this repository. It depends on the published `@wherever-dev/client` and on the runner contract written in this repository's `CONTEXT.md` ("Sandboxed sessions"). Its end-to-end tests run against a released `wherever-dev`.
 
 ### Suggested slices
 
-1. The guard, offline state and extra transcript folder in wherever, tested with a fake bridge client.
+1. The guard, offline state and extra transcript folder in wherever, tested with a fake bridge client. **Done: `wherever-dev` 0.48.0, ADR 0031**, with the badge and the refused actions of slice 5.
 2. The runner with one hard-coded session: SDK session, VM tools, bridge. This is the end-to-end proof and the riskiest remaining step.
 3. `new`, `export`, `list`, `rm`, persistent disks, idle stop.
 4. The VM service under its own user, limits, firewall, `doctor`, NixOS module.
-5. The badge, hidden actions and creating from the web.
+5. Creating from the web.
 
 Until slice 4 is deployed, a VM runs as the owner. `doctor` and the runner's startup log must say so plainly.
 

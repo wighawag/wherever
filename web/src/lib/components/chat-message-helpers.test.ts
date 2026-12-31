@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import type {ChatMessage} from '$lib/wherever';
 import {
+	filterMessages,
 	isFirstClassTool,
 	messageLayout,
 	parseToolMessage,
@@ -151,5 +152,28 @@ describe('parseToolMessage args', () => {
 			msg({role: 'tool', toolName: 'say', toolArgs: "text='hi there' n=3"}),
 		);
 		expect(parsed.sayText).toBe('hi there');
+	});
+});
+
+describe('filterMessages with widgets', () => {
+	it('keeps a widget with tools hidden, and hides a call that is none', () => {
+		const msg = (id: string) =>
+			({
+				id,
+				role: 'tool',
+				content: '',
+				timestamp: 0,
+				toolName: 'show_widget',
+			}) as ChatMessage;
+		const opts = {hideThinking: false, hideTools: true};
+		const list = [msg('good'), msg('broken')];
+		expect(filterMessages(list, opts, false)).toEqual([]);
+		expect(
+			filterMessages(
+				list,
+				{...opts, isWidget: (m) => m.id === 'good'},
+				false,
+			).map((m) => m.id),
+		).toEqual(['good']);
 	});
 });

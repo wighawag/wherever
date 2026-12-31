@@ -21,6 +21,7 @@
 		getConversationKnobs,
 		isReadOnly,
 		sandboxState,
+		widgetVerdict,
 		downloadFileUrl,
 		toolImageSrc,
 		forkSession,
@@ -36,13 +37,16 @@
 	import {
 		availableModels,
 		gitInitDefaultStore,
+		widgetsEnabledStore,
 		checkPath,
 		autocompletePath,
 		checkRemoteRepo,
 	} from '$lib/session-store';
-	import {onMount} from 'svelte';
+	import {onMount, tick} from 'svelte';
 	import ShipmatesCard from './ShipmatesCard.svelte';
 	import HumanAskCard from './HumanAskCard.svelte';
+	import WidgetCard from './WidgetCard.svelte';
+	import {widgetCalls, type WidgetCall} from '$lib/widgets/widget-calls';
 	import {url} from '$lib/core/utils/web/path';
 	import {
 		renderAssistant,
@@ -474,7 +478,10 @@
 			) {
 				return;
 			}
-			shouldAutoScroll = isScrolledToBottom(messageList);
+			const atEnd = isScrolledToBottom(messageList);
+			if (!atEnd) cameBack = false;
+			else if (!shouldAutoScroll) cameBack = true;
+			shouldAutoScroll = atEnd;
 		}
 	}
 
@@ -485,7 +492,7 @@
 	}
 
 	function scrollToBottomIfShould() {
-		if (shouldAutoScroll || forceScroll) {
+		if ((shouldAutoScroll && !inWidget()) || forceScroll) {
 			scrollToBottom();
 			forceScroll = false;
 		}
@@ -503,7 +510,7 @@
 		const el = messageList;
 		if (!el || typeof ResizeObserver === 'undefined') return;
 		const ro = new ResizeObserver(() => {
-			if (shouldAutoScroll) scrollToBottom();
+			if (shouldAutoScroll && !inWidget()) scrollToBottom();
 			observedListHeight = el.clientHeight;
 		});
 		ro.observe(el);
@@ -533,7 +540,7 @@
 		const el = messageList;
 		if (!el || typeof ResizeObserver === 'undefined') return;
 		const ro = new ResizeObserver(() => {
-			if (shouldAutoScroll) scrollToBottom();
+			if (shouldAutoScroll && !inWidget()) scrollToBottom();
 		});
 		ro.observe(el);
 		return () => ro.disconnect();
@@ -581,11 +588,37 @@
 			{
 				hideThinking: $piState.hideThinking,
 				hideTools: $piState.hideTools,
+				isWidget: (msg) => widgets.has(msg.id),
 			},
 			streaming,
 		),
 	);
 	let streaming = $derived($isStreaming);
+
+	const noWidgets = new Map<string, WidgetCall>();
+	let widgets = $derived(
+		$widgetsEnabledStore
+			? widgetCalls($messages, sessionInfo.sessionId ?? '')
+			: noWidgets,
+	);
+	let widgetPermission = $derived(
+		$widgetVerdict.sessionId === sessionInfo.sessionId
+			? $widgetVerdict.permission
+			: 'wait',
+	);
+
+	/** The user is in a widget: what they just tapped must not move away. Until
+	 * they scroll back to the end themselves: a frame keeps the focus. */
+	let cameBack = false;
+	const inWidget = () =>
+		!cameBack && document.activeElement?.tagName === 'IFRAME';
+
+	// A widget that got its height pushes the end of the chat down.
+	async function onWidgetResized() {
+		if (!shouldAutoScroll || inWidget()) return;
+		await tick();
+		scrollToBottom();
+	}
 
 	// A live "now" that ticks ~every 100ms ONLY while a tool call is running, so
 	// the "Elapsed N.Ns" duration counts up in real time (mirrors the pi CLI's
@@ -697,6 +730,9 @@
 		}
 	});
 </script>
+
+<!-- The focus goes into a frame: the page loses it. -->
+<svelte:window onblur={() => (cameBack = false)} />
 
 <div class="flex flex-1 flex-col overflow-hidden bg-brand-dark">
 	{#if appState.connecting && !hasCachedSession}
@@ -1026,7 +1062,7 @@
 					</button>
 				</div>
 			{/if}
-			{#each msgList as msg (msg.id)}
+			{#each msgList as msg (widgets.get(msg.id)?.listKey ?? msg.id)}
 				<!-- Layout (spec chat-compact-layout, stories 25 to 30): every row sits
 				     in a centered column of about 760px, `--chat-column`, the whole area
 				     with Wide chat (the composer in ChatInput is
@@ -1035,7 +1071,10 @@
 				     right-aligned 'bubble', a generic tool call a one-line 'chip', and
 				     the rest keep their 'card' (see messageLayout). The timestamp and
 				     the per-message action row sit UNDER the content, outside it. -->
-				{@const layout = messageLayout(msg, $piState.hideTools)}
+				{@const widget = widgets.get(msg.id)}
+				{@const layout = widget
+					? 'document'
+					: messageLayout(msg, $piState.hideTools)}
 				{@const actionsShown = revealedActionsId === msg.id}
 				<div
 					data-msg-id={msg.id}
@@ -1175,6 +1214,18 @@
 										</div>
 									</div>
 								{/if}
+							{:else if widget}
+								<WidgetCard
+									call={widget}
+									isStreaming={!!msg.isStreaming}
+									isError={!!msg.isError}
+									output={msg.toolOutput ?? ''}
+									permission={widgetPermission}
+									sessionFile={sessionInfo.sessionFile ?? ''}
+									scroller={messageList}
+									onresized={onWidgetResized}
+									ontouched={() => (cameBack = false)}
+								/>
 							{:else if msg.role === 'tool'}
 								{#if $piState.hideTools && !isFirstClassTool(msg.toolName) && !isAssociatedWithForceCommand(msg)}
 									<div
@@ -1722,7 +1773,20 @@
 								<ShipmatesCard {msg} />
 							{:else}
 								{@const parsedUserMsg = parseUserMessage(msg.content)}
-								{#if parsedUserMsg.skill}
+								{#if parsedUserMsg.offer}
+									<!-- What a widget offered and the user sent, as the bar showed it. -->
+									<div
+										class="chat-selectable text-sm leading-relaxed wrap-anywhere"
+										data-widget-sent
+									>
+										<div class="text-xs opacity-80">
+											From the widget “{parsedUserMsg.offer.name}”
+										</div>
+										<div class="whitespace-pre-wrap">
+											{parsedUserMsg.offer.text}
+										</div>
+									</div>
+								{:else if parsedUserMsg.skill}
 									<!-- A `/skill:<name> <args>` invocation. The message is stored/
 								     echoed EXPANDED (the full skill body). Display the compact
 								     invocation instead: a skill chip with the skill name, plus the

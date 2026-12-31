@@ -4,7 +4,7 @@ import { createServer as createHttpsServer, request as httpRequest } from 'node:
 import { connect as netConnect } from 'node:net';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
-import { SessionPool, RELOADING_REFUSAL, getWhereverConfig, getWhereverCertsDir, getWhereverStateDir, detectRemoteRepo, normalizePath, normalizeSessionFile, invalidateFolderExistence, type WhereverConfig } from './session-pool.js';
+import { SessionPool, RELOADING_REFUSAL, getWhereverConfig, getWhereverCertsDir, getWhereverStateDir, detectRemoteRepo, normalizePath, normalizeSessionFile, invalidateFolderExistence, widgetsEnabled, type WhereverConfig } from './session-pool.js';
 import { readDrafts, addDraft, deleteDraft, validateDraftInput } from './drafts.js';
 import { canonicalPath, startAssistantFolder } from './assistant-folder.js';
 import { AssistantController } from './assistant-controller.js';
@@ -51,6 +51,8 @@ import { matchRemoteRepoRule, resolveRemoteCandidates } from './remote-candidate
 import { RestoreJobRegistry, type RestoreJobSnapshot, type RestoreRequest } from './restore-jobs.js';
 import type { ClientMessage, ServerMessage, ToolImage } from './protocol.js';
 import { INITIAL_HISTORY_LIMIT, HISTORY_PAGE_SIZE } from './protocol.js';
+import { WIDGET_PAGE_RULE, markWidgetPage } from './widget-page-rule.js';
+import { forgetWidgetStates, readWidgetState, saveWidgetState, validateWidgetName, validateWidgetSave } from './widget-state.js';
 import { gateUploadFolder, gateUploadWrite, uploadMaxBytes, uploadTooLarge } from './upload-gate.js';
 import { SANDBOX_DOWNLOAD_REFUSAL, SANDBOX_OFFLINE_REFUSAL } from './sandbox-sessions.js';
 import { readAttachGrants } from './download-grants.js';
@@ -375,6 +377,13 @@ function serveStaticFile(reqPath: string, res: ServerResponse, acceptEncoding?: 
       // which closes the DOM-XSS vector for any non-debug deployment.
       if (debugEnabled && filePath.endsWith('index.html')) {
         data = Buffer.from(data.toString().replace(ERUDA_PLUGINS_META_FALSE, ERUDA_PLUGINS_META_TRUE));
+      }
+      // Widgets (off by default): the page rule that keeps their frames from
+      // going anywhere, and the mark that says it is there. Off, the response
+      // is byte for byte what it was.
+      if (ext === '.html' && widgetsEnabled()) {
+        res.setHeader('Content-Security-Policy', WIDGET_PAGE_RULE);
+        data = markWidgetPage(data);
       }
       const encoding = isCompressible(contentType, data.length) ? negotiateEncoding(acceptEncoding) : null;
       if (!encoding) {
@@ -1111,8 +1120,10 @@ function sendJSON(res: ServerResponse, status: number, data: unknown): void {
 function readBody(req: IncomingMessage, maxLimitBytes = 1e6): Promise<string> {
   return new Promise((resolve, reject) => {
     let body = '';
-    req.on('data', (chunk: Buffer) => {
-      body += chunk.toString();
+    // Decoded across chunks: one can end in the middle of a character.
+    req.setEncoding('utf8');
+    req.on('data', (chunk: string) => {
+      body += chunk;
       if (body.length > maxLimitBytes) {
         req.destroy();
         reject(new Error('Payload too large'));
@@ -1722,6 +1733,7 @@ async function main(): Promise<void> {
       if (tracked) void sessionPool.destroySession(tracked.sessionFile, 'deleted');
       if (sessionPool.isSessionFile(file) && fs.existsSync(file)) fs.unlinkSync(file);
       forgetStar(file);
+      forgetWidgetStates(file);
       forgetClosed(file);
       yourTurn.forget(file);
       waitingDismissedStore.forget([file]);
@@ -2423,6 +2435,49 @@ async function main(): Promise<void> {
       return;
     }
 
+    // --- What widgets saved (widget-state.ts) --------------------------------
+    // A save tells every dashboard only that there is a new one: those that show
+    // this widget fetch it. Off, the route does not exist, as before.
+    if (pathname === '/sessions/widget-state' && widgetsEnabled() && (req.method === 'GET' || req.method === 'POST')) {
+      let input: any;
+      try {
+        input = req.method === 'GET' ? Object.fromEntries(url.searchParams) : JSON.parse((await readBody(req)) || '{}');
+      } catch {
+        sendJSON(res, 400, { error: 'Invalid request' });
+        return;
+      }
+      const invalid = !input || typeof input !== 'object' ? 'Invalid request' : req.method === 'GET' ? validateWidgetName(input.name) : validateWidgetSave(input);
+      if (invalid || typeof input.sessionFile !== 'string' || !sessionPool.isSessionFile(path.resolve(input.sessionFile))) {
+        sendJSON(res, 400, { error: invalid ?? 'Invalid session file: not a session in the sessions directory' });
+        return;
+      }
+      const sessionFile = path.resolve(input.sessionFile);
+      try {
+        if (req.method === 'GET') {
+          const { state, rev } = readWidgetState(sessionFile, input.name) ?? { state: null, rev: 0 };
+          sendJSON(res, 200, { state, rev });
+          return;
+        }
+        // Deleted meanwhile, with the widget still open on another device.
+        if (!fs.existsSync(sessionFile)) {
+          sendJSON(res, 404, { error: 'This session does not exist any more' });
+          return;
+        }
+        const { saved, current } = saveWidgetState({ ...input, sessionFile });
+        if (saved) {
+          for (const c of clients.values()) {
+            if (!c.isCliBridge) sendWS(c.ws, { type: 'widget_state', sessionFile, name: input.name, rev: current.rev, by: current.by });
+          }
+        }
+        // 409: a newer one was made elsewhere, and this is it.
+        sendJSON(res, saved ? 200 : 409, saved ? { rev: current.rev } : { state: current.state, rev: current.rev });
+      } catch (err) {
+        console.error('[wherever] widget state:', (err as Error).message);
+        sendJSON(res, 500, { error: (err as Error).message });
+      }
+      return;
+    }
+
     // --- Starred sessions ("come back to this") ------------------------------
     // Server-side like drafts, so a star set on one device shows on every other.
     // `/sessions` reports each session's `starred` flag; this toggles one and
@@ -3098,6 +3153,8 @@ async function main(): Promise<void> {
         searchFolder: searchFolder || null,
         searchCreateRemote: !!config.searchCreateRemote,
         searchDefaultModel,
+        // Absent while off, so the answer is then what it always was.
+        ...(widgetsEnabled() ? { widgets: true } : {}),
         // Start-time snapshot (see startAssistantFolder): configured / folder /
         // active / lock. Later assistant tasks add fields to this object.
         // Plus, while active, the controller's pointer (currentSessionId /
@@ -3528,8 +3585,9 @@ async function main(): Promise<void> {
         if (fs.existsSync(resolved)) {
           fs.unlinkSync(resolved);
         }
-        // A deleted session's star and close flag would otherwise linger forever.
+        // What is kept beside a deleted session would otherwise linger forever.
         forgetStar(resolved);
+        forgetWidgetStates(resolved);
         forgetClosed(resolved);
         yourTurn.forget(resolved);
         waitingDismissedStore.forget([resolved]);
