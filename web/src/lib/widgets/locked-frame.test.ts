@@ -35,6 +35,17 @@ describe('readWidgetMessage', () => {
 		expect(readWidgetMessage(event, frame)).toBeNull();
 	});
 
+	it.each([
+		['size', 6],
+		['error', 300],
+		['draft', 200_000],
+	])('takes a %s of at most %i characters', (widget, max) => {
+		const read = (value: string) =>
+			readWidgetMessage({source: own, data: {widget, value}}, frame);
+		expect(read('1'.repeat(max))?.value.length).toBe(max);
+		expect(read('1'.repeat(max + 1))).toBeNull();
+	});
+
 	it('drops a message once the frame is gone', () => {
 		expect(
 			readWidgetMessage(
@@ -55,6 +66,16 @@ describe('frameDocument', () => {
 		expect(doc.split('</script>').length).toBe(2);
 		expect(doc).not.toContain('evil()</script>');
 		expect(doc).not.toContain('\u2028');
+	});
+
+	it('gives a draft to the frame without a tag in it', () => {
+		const doc = frameDocument('<p>x</p>', {
+			value: '{"#a":"</script><iframe> "}',
+			same: true,
+		});
+		expect(doc.split('</script>').length).toBe(2);
+		expect(doc).not.toContain('<iframe');
+		expect(doc).not.toContain(' ');
 	});
 
 	it('never shares an origin with the page', () => {

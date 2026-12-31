@@ -3,8 +3,10 @@
  * only then makes the frame, so no caller can forget a part of the lock.
  */
 import {frameDocument} from './frame-document';
+import {MAX_DRAFT, MAX_ERROR} from './limits';
 import {pageLocksWidgets} from './page-rule';
 import {WidgetRuns} from './widget-runs';
+import type {FrameDraft} from './widget-runtime';
 
 /** `allow-same-origin` must never be added: wherever's storage holds the login
  * token. `allow-forms` only lets a form's submit event fire, the frame's CSP
@@ -15,9 +17,19 @@ export const FRAME_SANDBOX = 'allow-scripts allow-forms';
 const MESSAGES = {
 	/** The lock is in place and the widget is about to be written. */
 	locked: 0,
+	/** Its height in pixels. */
+	size: 6,
+	error: MAX_ERROR,
+	/** What the user filled in: kept as it is, and only ever given to a frame. */
+	draft: MAX_DRAFT,
 } as const;
 
 export type WidgetMessage = {type: keyof typeof MESSAGES; value: string};
+
+/** What a frame may say in one second. A widget that floods the page would make
+ * it too slow to use, and is not caught as frozen. A long message counts more. */
+const MESSAGES_PER_SECOND = 300;
+const CHARS_PER_MESSAGE = 20_000;
 
 /** A message from exactly this frame, of a known type and size, or null. */
 export function readWidgetMessage(
@@ -41,9 +53,13 @@ export interface OpenWidget {
 	key: string;
 	title: string;
 	html: string;
+	/** What the user filled in before, for the frame to put back. */
+	draft?: FrameDraft;
 	/** The user pressed Run on a widget that was held back. */
 	askedByUser?: boolean;
 	onMessage?: (message: WidgetMessage) => void;
+	/** It said far too much and was closed. */
+	onFlood?: () => void;
 }
 
 export type OpenedWidget =
@@ -63,7 +79,7 @@ export async function openWidget(
 ): Promise<OpenedWidget> {
 	if (!(await pageLocksWidgets())) return {status: 'page-cannot-lock'};
 	// Before the run is written down: if this fails, nothing ran.
-	const srcdoc = frameDocument(widget.html);
+	const srcdoc = frameDocument(widget.html, widget.draft);
 	if (widget.askedByUser) await runs.startAnyway(widget.key);
 	else {
 		const answer = await runs.start(widget.key);
@@ -76,23 +92,34 @@ export async function openWidget(
 	frame.referrerPolicy = 'no-referrer';
 	frame.title = widget.title;
 	frame.srcdoc = srcdoc;
+	let open = true;
+	let second = 0;
+	let said = 0;
 	const onMessage = (e: MessageEvent) => {
+		if (!e.source || e.source !== frame.contentWindow) return;
+		const now = Math.floor(performance.now() / 1000);
+		if (now !== second) said = 0;
+		second = now;
+		const value = (e.data as {value?: unknown} | null)?.value;
+		said +=
+			1 + (typeof value === 'string' ? value.length / CHARS_PER_MESSAGE : 0);
+		if (said > MESSAGES_PER_SECOND) {
+			close();
+			widget.onFlood?.();
+			return;
+		}
 		const message = readWidgetMessage(e, frame);
 		if (message) widget.onMessage?.(message);
 	};
 	window.addEventListener('message', onMessage);
 	host.append(frame);
 
-	let open = true;
-	return {
-		status: 'running',
-		frame,
-		close() {
-			if (!open) return;
-			open = false;
-			window.removeEventListener('message', onMessage);
-			frame.remove();
-			runs.stop(widget.key);
-		},
-	};
+	function close() {
+		if (!open) return;
+		open = false;
+		window.removeEventListener('message', onMessage);
+		frame.remove();
+		runs.stop(widget.key);
+	}
+	return {status: 'running', frame, close};
 }

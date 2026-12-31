@@ -4,7 +4,7 @@ import { createServer as createHttpsServer, request as httpRequest } from 'node:
 import { connect as netConnect } from 'node:net';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
-import { SessionPool, RELOADING_REFUSAL, getWhereverConfig, getWhereverCertsDir, getWhereverStateDir, detectRemoteRepo, normalizePath, normalizeSessionFile, invalidateFolderExistence, type WhereverConfig } from './session-pool.js';
+import { SessionPool, RELOADING_REFUSAL, getWhereverConfig, getWhereverCertsDir, getWhereverStateDir, detectRemoteRepo, normalizePath, normalizeSessionFile, invalidateFolderExistence, widgetsEnabled, type WhereverConfig } from './session-pool.js';
 import { readDrafts, addDraft, deleteDraft, validateDraftInput } from './drafts.js';
 import { canonicalPath, startAssistantFolder } from './assistant-folder.js';
 import { AssistantController } from './assistant-controller.js';
@@ -380,7 +380,7 @@ function serveStaticFile(reqPath: string, res: ServerResponse, acceptEncoding?: 
       // Widgets (off by default): the page rule that keeps their frames from
       // going anywhere, and the mark that says it is there. Off, the response
       // is byte for byte what it was.
-      if (ext === '.html' && getWhereverConfig()?.widgets?.enabled === true) {
+      if (ext === '.html' && widgetsEnabled()) {
         res.setHeader('Content-Security-Policy', WIDGET_PAGE_RULE);
         data = markWidgetPage(data);
       }
@@ -3106,6 +3106,8 @@ async function main(): Promise<void> {
         searchFolder: searchFolder || null,
         searchCreateRemote: !!config.searchCreateRemote,
         searchDefaultModel,
+        // Absent while off, so the answer is then what it always was.
+        ...(widgetsEnabled() ? { widgets: true } : {}),
         // Start-time snapshot (see startAssistantFolder): configured / folder /
         // active / lock. Later assistant tasks add fields to this object.
         // Plus, while active, the controller's pointer (currentSessionId /

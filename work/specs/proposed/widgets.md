@@ -82,7 +82,7 @@ Neither flag is set: no open question blocks tasking. It sits in `proposed/` for
 
 It is registered for server sessions and, as a twin, in `@wherever-dev/pi`, in lockstep like `say`. `widgets.enabled: false` removes it from both and shows old calls as ordinary tool calls. Default: on.
 
-A sandboxed session (ADR 0031) may NOT offer a trusted app. It may show widgets only if its network is open: with no network, or only listed sites, a widget would be a way out in Chromium (see "What the lock does not stop"). Decided by the owner on 2026-12-31, who accepted that gap for ordinary sessions and for sandboxed ones with open internet, where the agent can already send out what it knows and the new exposure is what the user types in the widget. A session whose network is not known counts as restricted.
+A sandboxed session (ADR 0031) may NOT offer a trusted app. It may show widgets only if its network is open: with no network, or only listed sites, a widget would be a way out in Chromium (see "What the lock does not stop"). Decided by the owner on 2026-12-31, who accepted that gap for ordinary sessions and for sandboxed ones with open internet, where the agent can already send out what it knows and the new exposure is what the user types in the widget. The server is never told a sandbox's network, so until a runner can say it (slice 5), no sandboxed session runs widgets (agreed by the owner with the card's mock, slice 2).
 
 ### The locked frame
 

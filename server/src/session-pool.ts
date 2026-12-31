@@ -152,9 +152,10 @@ export interface WhereverConfig {
   appearance?: AppearanceConfig;
   /**
    * Widgets an agent can show in the chat (work/specs/proposed/widgets.md).
-   * OFF unless `enabled` is exactly true, while they are being built: today it
-   * only makes the server send its page with the rule widgets need
-   * (widget-page-rule.ts). Read per page request, so no restart is needed.
+   * OFF unless `enabled` is exactly true, while they are being built. On, the
+   * server sends its page with the rule widgets need (widget-page-rule.ts),
+   * tells the web app so in GET /config, and gives new agents `show_widget`.
+   * No restart is needed; a running agent gets the tool when it is reloaded.
    */
   widgets?: { enabled?: boolean };
   /** Subscription quota readings (quota-service.ts, docs/quota.md); parsed there. */
@@ -1053,6 +1054,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createAttachFileTool } from './attach-file-tool.js';
 import { createSayTool } from './say-tool.js';
+import { createShowWidgetTool } from './show-widget-tool.js';
 import { assistantSessionParts, type AssistantSessionHooks } from './assistant-tools.js';
 import { maybeSeedAssistantSession } from './assistant-folder.js';
 import { createConversationModeSignal, type ConversationModeSignal } from './conversation-mode-hint.js';
@@ -1223,9 +1225,15 @@ export function composeServerAgentParts(opts: {
     customTools: [
       createAttachFileTool(opts.cwd, () => getWhereverConfig().downloads),
       createSayTool(),
+      ...(widgetsEnabled() ? [createShowWidgetTool()] : []),
       ...assistant.customTools,
     ],
   };
+}
+
+/** Widgets are off unless the config says exactly `true` (`WhereverConfig.widgets`). */
+export function widgetsEnabled(): boolean {
+  return getWhereverConfig()?.widgets?.enabled === true;
 }
 
 /** `origins` aligned to `count` texts from the newest end; missing older ones are null. */

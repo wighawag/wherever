@@ -51,11 +51,17 @@ export const SHARED_PROCESS = [
 export function openBrowser(
   name: BrowserName,
   profile: string,
-  opts: { args?: string[]; env?: Record<string, string>; serviceWorkers?: 'allow' | 'block' } = {},
+  opts: { args?: string[]; env?: Record<string, string>; serviceWorkers?: 'allow' | 'block'; screen?: { width: number; height: number; touch: boolean } } = {},
 ): Promise<BrowserContext> {
   return TYPES[name].launchPersistentContext(profile, {
     executablePath: browserPath(name)!,
     serviceWorkers: opts.serviceWorkers,
+    ...(opts.screen && {
+      viewport: { width: opts.screen.width, height: opts.screen.height },
+      hasTouch: opts.screen.touch,
+      // Firefox has no mobile mode.
+      ...(name === 'chromium' ? { isMobile: opts.screen.touch } : {}),
+    }),
     args: name === 'chromium' ? opts.args : [],
     // Playwright turns Chromium's guesses about the next page off, which hides
     // exactly the kind of traffic a leak test is there to see.

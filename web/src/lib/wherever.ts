@@ -41,6 +41,8 @@ import {
 	readBootCache,
 	retainCurrentServer,
 } from './core/instant-resume';
+import {widgetDrafts} from './widgets/widget-drafts';
+import {NO_VERDICT, nextVerdict} from './widgets/widget-permission';
 import {
 	setCurrentSession,
 	getBaseUrl,
@@ -667,6 +669,7 @@ export function flushConversationCache() {
  */
 export function clearConversationCache() {
 	void clearCacheOnDisconnect(conversationCache, cacheWrites);
+	widgetDrafts.clear();
 }
 
 /** Boot: the cached record for the hash session under the current key, or null. */
@@ -1443,6 +1446,10 @@ export const assistantRetired = derived(piState, ($s) => $s.assistantRetired);
 // not on this machine. `offline` while its runner is away (read-only until it
 // returns). null for an ordinary session.
 export const sandboxState = derived(piState, ($s) => $s.sandbox);
+// Whether the open session may run widgets. Subscribed for the life of the page
+// and not derived, since it must see every state (widgets/widget-permission.ts).
+export const widgetVerdict = writable(NO_VERDICT);
+piState.subscribe(($s) => widgetVerdict.update((v) => nextVerdict(v, $s)));
 // The restore of that folder: the server's path-keyed job (running, finished, or
 // not yet started) plus this client's own last request. Drives the restore panel
 // that replaces the composer. null when no folder-missing session is open.

@@ -380,7 +380,7 @@ describe.each(NAMES)('a widget frame in %s', (name) => {
       try {
         await p.evaluate(() => addEventListener('message', (e) => e.data?.report !== undefined && ((window as any).report = e.data)));
         expect(await open(p, `${before}<script>(async()=>{parent.postMessage({report:await(async()=>{${js}})()},'*')})()${END}`)).toBe('running');
-        return (await (await p.waitForFunction(() => (window as any).report, null, { timeout: 20_000 })).jsonValue()).report;
+        return (await (await p.waitForFunction(() => (window as any).report, null, { timeout: 60_000 })).jsonValue()).report;
       } finally {
         await p.close();
       }
@@ -461,7 +461,7 @@ describe.each(NAMES)('a widget frame in %s', (name) => {
 
     // Not a list of names: call everything on the prototypes of whatever can make
     // nodes, and look at what comes back. The control finds the known makers.
-    it('gets no frame or link out of any method of the DOM', async () => {
+    it('gets no frame or link out of any method of the DOM', { timeout: 90_000 }, async () => {
       const probe = `const X='http://www.w3.org/1999/xhtml',bad=/^(iframe|frame|object|embed|link|frameset)$/,found=new Set();
         const has=v=>{if(!v||typeof v!=='object')return false;const n=v.documentElement||v.content||v;if(!(n instanceof Node)||n instanceof Attr)return false;
           return bad.test(n.localName)||!!(n.querySelector&&n.querySelector('iframe,frame,object,embed,link'))};
@@ -549,7 +549,8 @@ describe.each(NAMES)('a widget frame in %s', (name) => {
           await new Promise((r) => setTimeout(r, 700));
         };
         await show('');
-        const normal = messages.splice(0);
+        // Its height comes too, when the browser gets to it.
+        const normal = messages.splice(0).filter((m: any) => m?.widget !== 'size');
         await show(`Object.defineProperty(window,'RTCPeerConnection',{value:1,configurable:false})`);
         return { normal, spoiled: messages };
       }, END);

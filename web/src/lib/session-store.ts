@@ -1,3 +1,4 @@
+import {PAGE_MARK} from '$lib/widgets/page-rule';
 import {writable, get} from 'svelte/store';
 import {defaultAppearance, type AppearanceInfo} from '$lib/theme';
 import {adoptTokenFromUrlOnce} from '$lib/core/token-adoption';
@@ -1134,6 +1135,14 @@ export function isAssistantSession(
 	);
 }
 
+/** The connected server has widgets on (`widgets.enabled`). Off, a `show_widget`
+ * call in an old session is a tool call like any other. Until GET /config has
+ * answered (offline it does not), the mark in the page this server sent says it. */
+export const widgetsEnabledStore = writable(
+	typeof document !== 'undefined' &&
+		!!document.querySelector?.(`meta[name="${PAGE_MARK}"]`),
+);
+
 /** Visual identity of the connected server instance (label + theme overrides). */
 export const appearanceStore = writable<AppearanceInfo>(defaultAppearance);
 // The ONE app instance of the "Dot on the tab icon" choice (core/favicon-badge.ts):
@@ -1271,6 +1280,7 @@ export async function fetchConfig(): Promise<void> {
 		searchFolderStore.set(data.searchFolder || null);
 		searchCreateRemoteStore.set(!!data.searchCreateRemote);
 		searchDefaultModelStore.set(data.searchDefaultModel || null);
+		widgetsEnabledStore.set(data.widgets === true);
 		assistantStatusStore.set(
 			data.assistant && typeof data.assistant === 'object'
 				? data.assistant

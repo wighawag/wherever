@@ -166,7 +166,7 @@ jobs:
         run: pnpm --filter ./server exec playwright-core install --with-deps chromium firefox
 
       - name: Run the widget frame tests
-        run: pnpm --filter ./server exec vitest run test/widget-frames-browser.test.ts test/widget-freeze-browser.test.ts
+        run: pnpm --filter ./server exec vitest run test/widget-frames-browser.test.ts test/widget-freeze-browser.test.ts test/widget-card-browser.test.ts
         env:
           WHEREVER_REQUIRE_BROWSERS: '1'
 
