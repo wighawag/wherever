@@ -150,6 +150,13 @@ export interface WhereverConfig {
   commonFolders?: string[];
   /** Visual identity of THIS server instance in the web dashboard. */
   appearance?: AppearanceConfig;
+  /**
+   * Widgets an agent can show in the chat (work/specs/proposed/widgets.md).
+   * OFF unless `enabled` is exactly true, while they are being built: today it
+   * only makes the server send its page with the rule widgets need
+   * (widget-page-rule.ts). Read per page request, so no restart is needed.
+   */
+  widgets?: { enabled?: boolean };
   /** Subscription quota readings (quota-service.ts, docs/quota.md); parsed there. */
   quota?: unknown;
   speech?: {

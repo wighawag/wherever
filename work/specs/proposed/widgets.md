@@ -65,7 +65,7 @@ A throwaway prototype answered the main questions (branch `prototype/widgets`). 
 ### Safety and stability
 
 26. As a user, I want a widget to be unable to read my token, the page or other sessions, so that a page built from untrusted text cannot take over wherever.
-27. As a user, I want a widget to have no way to send data anywhere but to me, so that what I type in it stays here.
+27. As a user, I want a widget to have no way to send data anywhere but to me, so that what I type in it stays here. (Holds in Firefox. In Chromium one way stays open to a widget written to steal, see "What the lock does not stop".)
 28. As a user, I want to be able to open a session again after one of its widgets froze the page, so that a bad widget never locks me out.
 29. As a user who never uses widgets, I want nothing to change, and a setting to turn them off, so that the feature costs nothing.
 30. As a user, I want widgets not to run where wherever cannot lock them properly, so that there is no weaker mode.
@@ -82,7 +82,7 @@ Neither flag is set: no open question blocks tasking. It sits in `proposed/` for
 
 It is registered for server sessions and, as a twin, in `@wherever-dev/pi`, in lockstep like `say`. `widgets.enabled: false` removes it from both and shows old calls as ordinary tool calls. Default: on.
 
-A sandboxed session (ADR 0031) may show widgets, since they are locked anyway. It may NOT offer a trusted app.
+A sandboxed session (ADR 0031) may NOT offer a trusted app. It may show widgets only if its network is open: with no network, or only listed sites, a widget would be a way out in Chromium (see "What the lock does not stop"). Decided by the owner on 2026-12-31, who accepted that gap for ordinary sessions and for sandboxed ones with open internet, where the agent can already send out what it knows and the new exposure is what the user types in the widget. A session whose network is not known counts as restricted.
 
 ### The locked frame
 
@@ -92,19 +92,29 @@ All of these together. Each closes a hole that was seen or tested:
 | --- | --- |
 | `sandbox="allow-scripts allow-forms"`, never `allow-same-origin` | An origin of its own: no token, no storage, no page. Without `allow-forms` an ordinary form's submit event never fires, and agents write forms. |
 | A CSP inside the document: nothing but inline script and style, `data:` and `blob:` media, `form-action 'none'` | No network, and no real form submission. |
-| `frame-src 'self' about: blob: data:` plus the trusted apps, as a HEADER on wherever's page | Without it a widget leaks by navigating its own frame to an address holding the data. |
-| `RTCPeerConnection` and `WebTransport` removed before the widget's code runs | CSP does not stop WebRTC in Chromium: `webrtc 'block'` had no effect. |
+| `frame-src 'none'` as a HEADER on wherever's page (slice 6 adds the trusted apps) | Without it a widget leaks by navigating its own frame to an address holding the data. Not `blob:` or `data:`: a page there is a fresh one, with WebRTC back in it. |
+| `RTCPeerConnection`, `WebTransport`, `fetch` and the like removed before the widget's code runs | CSP does not stop WebRTC in Chromium: `webrtc 'block'` had no effect. Firefox looks up a name before the CSP refuses the `fetch`. |
+| No way to make an `iframe` (or `object`, `embed`, `frame`) or a `link` in a widget, by markup or by script | A nested `srcdoc` frame has WebRTC again. `<link rel=prerender>` sends a full request whatever the CSP says. |
+| A watcher in the frame that takes any nested frame out again before its page loads | The row above is a list of known ways, and two reviews found three more. This one does not depend on the list. It does not cover `link`. |
+| The widget's HTML is written into the frame by the script that locks it, as its last step | If the lock cannot be put in place, there is no widget. |
 | Messages accepted only from the exact frame, of known types, with size limits | The parent trusts nothing it receives. |
+
+#### What the lock does not stop
+
+In Chromium, a frame that navigates itself makes the browser look up the NAME in the address, and open a connection, before the page's rule refuses the navigation. Nothing is requested, but the name itself can carry data to whoever answers for its domain, and a widget can repeat it (83 names in 2.5 seconds in a test). No header, attribute or script tried stops it, and `location` cannot be removed. In Firefox no such lookup was seen.
+
+So a widget WRITTEN to steal can get out what is typed in it, in Chromium. One that is only careless cannot. The agent that wrote the widget usually has the network anyway. A session that was meant to have none gets no widgets, see "The tool".
 
 The leak tests from the prototype become part of the suite and run in Chromium AND Firefox. They are the definition of "locked": a change to this table needs them to pass.
 
-The page can be served by one wherever and connected to another. The rule that matters is the one on the page that was SERVED, so the server marks a page it sent with the header, and the web app renders widgets only when that mark is there. Elsewhere (the VS Code view, a native shell, an older server) the card says to open the session in wherever. There is no weaker fallback.
+The page can be served by one wherever and connected to another. The rule that matters is the one on the page that was SERVED, so the server marks a page it sent with the header (in the same response, so a cached page has both or neither), and the web app renders widgets only when that mark is there AND the browser really refuses a frame, since a proxy can drop a header. Elsewhere (the VS Code view, a native shell, an older server) the card says to open the session in wherever. There is no weaker fallback.
 
 ### A widget that freezes
 
 An endless loop in a widget freezes the whole page in Firefox, and in Chromium whenever frames share a process, which phones with little memory do. This cannot be prevented, so it must always be recoverable:
 
-- While widgets run and the page is visible, the device records which ones. The record is cleared when the page is hidden or left, or the widget is removed. A record still there at the next load means the page died with them running: those widgets then show "This widget may have frozen the page" with a **Run** button, and do not start by themselves.
+- While widgets run and the page is visible, the device records which ones. The record is on disk BEFORE the widget starts (IndexedDB: `localStorage` loses what was written in the last seconds before a kill). It is cleared when the page is hidden or left, or the widget is removed. A record still there at the next load, and no longer renewed (another tab may be alive), means the page died with them running: those widgets then show "This widget may have frozen the page" with a **Run** button, and do not start by themselves.
+- Where nothing can be recorded, no widget starts by itself either.
 - Only widgets near the visible area run, at most four at a time. Others show their title and start when scrolled to.
 - Home previews obey the same record, so a bad pin cannot block the start screen.
 
@@ -144,8 +154,8 @@ The dock is mounted beside the page's routes, not inside the chat, and holds one
 
 ### Suggested slices
 
-1. The locked frame, the page rule, the mark, and the leak and freeze tests. No tool yet. This is the slice that must be right.
-2. The tool in server sessions, the chat card, stable identity, drafts, errors.
+1. The locked frame, the page rule, the mark, the record of running widgets, and the leak and freeze tests. No tool yet. This is the slice that must be right.
+2. The tool in server sessions, the chat card (with only widgets near the visible area running, at most four), stable identity, drafts, errors.
 3. State on the server; sending with confirmation.
 4. Pins.
 5. The terminal twin.
@@ -155,7 +165,7 @@ Each slice goes out turned off until slice 3 is done.
 
 ## Testing Decisions
 
-- **Leaks:** a real browser, a listener that must get nothing, and a control showing the same attack succeeds without the protection. Fetch, images, styles, nested frames, popups, form submission, top navigation, self navigation, WebRTC (direct and through nested frames), in Chromium and Firefox.
+- **Leaks:** a real browser, a listener that must get nothing, and a control showing the same attack succeeds without the protection. Fetch, images, styles, nested frames, popups, form submission, top navigation, self navigation, WebRTC (direct, through nested frames and through every way to make one), links, in Chromium and Firefox. Also the names the browser looks up, against the list of known ones.
 - **Freeze:** a widget that loops at once and one that loops after a tap. Kill the page, open the session again, and it must be usable.
 - **Losing work:** fill a form, go offline and back, reload. The values and a pending send bar are still there.
 - **Real use at 320, 390 and 1200 px with touch:** height is right for widgets below the fold (browsers pause those and first report 0), no sideways scrolling, every control reachable.
@@ -174,4 +184,4 @@ Each slice goes out turned off until slice 3 is done.
 
 ## Further Notes
 
-Not proven by the prototype: anything saved on the server, the freeze recovery, Safari, and the dock with a real voice call on a phone beyond one short session, where voice and camera worked.
+Not proven by the prototype: anything saved on the server, the freeze recovery (since proven in slice 1), Safari, and the dock with a real voice call on a phone beyond one short session, where voice and camera worked.

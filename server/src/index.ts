@@ -51,6 +51,7 @@ import { matchRemoteRepoRule, resolveRemoteCandidates } from './remote-candidate
 import { RestoreJobRegistry, type RestoreJobSnapshot, type RestoreRequest } from './restore-jobs.js';
 import type { ClientMessage, ServerMessage, ToolImage } from './protocol.js';
 import { INITIAL_HISTORY_LIMIT, HISTORY_PAGE_SIZE } from './protocol.js';
+import { WIDGET_PAGE_RULE, markWidgetPage } from './widget-page-rule.js';
 import { gateUploadFolder, gateUploadWrite, uploadMaxBytes, uploadTooLarge } from './upload-gate.js';
 import { SANDBOX_DOWNLOAD_REFUSAL, SANDBOX_OFFLINE_REFUSAL } from './sandbox-sessions.js';
 import { readAttachGrants } from './download-grants.js';
@@ -375,6 +376,13 @@ function serveStaticFile(reqPath: string, res: ServerResponse, acceptEncoding?: 
       // which closes the DOM-XSS vector for any non-debug deployment.
       if (debugEnabled && filePath.endsWith('index.html')) {
         data = Buffer.from(data.toString().replace(ERUDA_PLUGINS_META_FALSE, ERUDA_PLUGINS_META_TRUE));
+      }
+      // Widgets (off by default): the page rule that keeps their frames from
+      // going anywhere, and the mark that says it is there. Off, the response
+      // is byte for byte what it was.
+      if (ext === '.html' && getWhereverConfig()?.widgets?.enabled === true) {
+        res.setHeader('Content-Security-Policy', WIDGET_PAGE_RULE);
+        data = markWidgetPage(data);
       }
       const encoding = isCompressible(contentType, data.length) ? negotiateEncoding(acceptEncoding) : null;
       if (!encoding) {

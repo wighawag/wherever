@@ -135,6 +135,41 @@ jobs:
       - name: Run web tests
         run: pnpm --filter ./web test
 
+  # What a widget's locked frame can reach, and coming back after one froze the
+  # page (work/specs/proposed/widgets.md), in real browsers and the built app.
+  # The server job runs these files too and SKIPS them, having neither; here
+  # WHEREVER_REQUIRE_BROWSERS makes a missing browser or build a failure.
+  widget-frames:
+    name: widget frames in Chromium and Firefox
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the client package and the web app
+        run: |
+          pnpm --filter ./client build
+          pnpm --filter ./web build
+
+      - name: Install the browsers
+        run: pnpm --filter ./server exec playwright-core install --with-deps chromium firefox
+
+      - name: Run the widget frame tests
+        run: pnpm --filter ./server exec vitest run test/widget-frames-browser.test.ts test/widget-freeze-browser.test.ts
+        env:
+          WHEREVER_REQUIRE_BROWSERS: '1'
+
   extension:
     name: extension suite
     runs-on: ubuntu-latest
