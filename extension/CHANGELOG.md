@@ -1,5 +1,12 @@
 # @wherever-dev/pi
 
+## 0.12.5
+
+### Patch Changes
+
+- Updated dependencies [d9cb8ec]
+  - @wherever-dev/client@0.13.0
+
 ## 0.12.4
 
 ### Patch Changes
