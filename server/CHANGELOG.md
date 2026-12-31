@@ -1,5 +1,15 @@
 # wherever-dev
 
+## 0.48.1
+
+### Patch Changes
+
+- 87e80ff: Groundwork for widgets, turned off and with nothing to see yet: the locked frame a widget will run in, the page rule it needs (`widgets.enabled` in config.json, off by default), and the record that keeps a widget which froze the page from starting by itself again. With the setting off, the server sends exactly the page it sent before.
+- 3d526e2: Agents in server sessions can show widgets in the chat (`show_widget`): small interactive HTML pages in a locked frame, with full screen, source view, errors with "Ask to fix", and what you typed kept across reloads and new versions. Off by default (`widgets.enabled`), and not finished yet.
+- da43130: Widgets can keep state and answer the agent. What a widget saves is kept on the server and is the same on all your devices. What it wants to send appears in a bar under it with the exact text, and goes to the agent as your message only when you press Send. Still off by default (`widgets.enabled`).
+
+  Requests with a large body no longer lose characters that are not ASCII now and then.
+
 ## 0.48.0
 
 ### Minor Changes
