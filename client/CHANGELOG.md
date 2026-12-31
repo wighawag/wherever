@@ -1,5 +1,11 @@
 # @wherever-dev/client
 
+## 0.13.0
+
+### Minor Changes
+
+- d9cb8ec: The client state gains `sandbox` (`{offline}` or null): whether the open session is sandboxed, and whether its sandbox is away.
+
 ## 0.12.0
 
 ### Minor Changes

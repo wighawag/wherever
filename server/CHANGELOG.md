@@ -1,5 +1,15 @@
 # wherever-dev
 
+## 0.48.0
+
+### Minor Changes
+
+- d9cb8ec: Groundwork for sandboxed sessions, which will run in a separate optional package: wherever lists them from `sessions.sandboxDir`, marks them, shows them as offline while their sandbox is away, and never runs one on this machine itself. Nothing changes for ordinary sessions.
+
+### Patch Changes
+
+- 354562b: The web app is built with vite 7.3.8. A dev server open to the network (`pnpm web:dev`) could run code sent to it (GHSA-p4f5-76q4-ffq7). The app you install was not affected.
+
 ## 0.47.0
 
 ### Minor Changes
