@@ -57,6 +57,22 @@ function hash(s: string): string {
 	return `${s.length}-${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`;
 }
 
+/** Several calls in a row have their results in a row after them. */
+function cutOffResult(
+	messages: readonly ChatMessage[],
+	call: number,
+): ChatMessage | undefined {
+	const isCall = (m?: ChatMessage) =>
+		m?.toolName === WIDGET_TOOL && !!m.toolArgs && !!m.interrupted;
+	let first = call;
+	while (isCall(messages[first - 1])) first--;
+	let end = call + 1;
+	while (isCall(messages[end])) end++;
+	const results = messages.slice(end, end + call - first + 1);
+	if (results.some((m) => m.toolName !== WIDGET_TOOL || m.toolArgs)) return;
+	return results[call - first];
+}
+
 /** The widgets among `messages`, by message id. */
 export function widgetCalls(
 	messages: readonly ChatMessage[],
@@ -71,10 +87,10 @@ export function widgetCalls(
 		if (msg.role !== 'tool' || msg.toolName !== WIDGET_TOOL) continue;
 		// Stopped while the agent was still writing it: half a page.
 		// Unless its result comes next: older history is cut anywhere, also there.
-		const next = messages[i + 1];
-		const result =
-			next?.toolName === WIDGET_TOOL && !next.toolArgs ? next : undefined;
-		if (msg.interrupted && (!result || result.isError)) continue;
+		if (msg.interrupted) {
+			const result = cutOffResult(messages, i);
+			if (!result || result.isError) continue;
+		}
 		const p = parse(msg);
 		if (!p) continue;
 		const draftKey = JSON.stringify([sessionId, p.name]);

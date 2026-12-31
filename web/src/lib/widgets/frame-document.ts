@@ -1,5 +1,5 @@
 import {LOCK_SCRIPT} from './lock-script';
-import {withRuntime, type FrameDraft} from './widget-runtime';
+import {withRuntime, type Given} from './widget-runtime';
 
 /**
  * What a widget may load: nothing from anywhere. Images, sound and fonts only
@@ -25,13 +25,13 @@ const literal = (s: string) =>
 
 /** The `srcdoc` of a widget frame. The CSP comes first, then the lock, which
  * writes the runtime and the widget. */
-export function frameDocument(html: string, draft?: FrameDraft): string {
+export function frameDocument(html: string, given?: Given): string {
 	return (
 		'<!doctype html><meta charset="utf-8">' +
 		`<meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}">` +
 		// Browsers look up the names in a page's links ahead of a click.
 		'<meta http-equiv="x-dns-prefetch-control" content="off">' +
 		'<meta name="viewport" content="width=device-width,initial-scale=1">' +
-		`<script>${LOCK_SCRIPT}(${literal(withRuntime(html, draft))})</${'script'}>`
+		`<script>${LOCK_SCRIPT}(${literal(withRuntime(html, given))})</${'script'}>`
 	);
 }

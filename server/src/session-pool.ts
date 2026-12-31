@@ -154,7 +154,8 @@ export interface WhereverConfig {
    * Widgets an agent can show in the chat (work/specs/proposed/widgets.md).
    * OFF unless `enabled` is exactly true, while they are being built. On, the
    * server sends its page with the rule widgets need (widget-page-rule.ts),
-   * tells the web app so in GET /config, and gives new agents `show_widget`.
+   * tells the web app so in GET /config, keeps what widgets save
+   * (widget-state.ts), and gives new agents `show_widget`.
    * No restart is needed; a running agent gets the tool when it is reloaded.
    */
   widgets?: { enabled?: boolean };

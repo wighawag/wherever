@@ -1143,6 +1143,26 @@ export const widgetsEnabledStore = writable(
 		!!document.querySelector?.(`meta[name="${PAGE_MARK}"]`),
 );
 
+/** GET with a query, else POST: what widgets saved (server widget-state.ts).
+ * Rejects only when the server was not reached. */
+export async function requestWidgetState(
+	query: Record<string, string> | null,
+	body: object | null,
+): Promise<{status: number; body: any}> {
+	const params = new URLSearchParams(query ?? {});
+	const token = getToken();
+	if (token) params.set('token', token);
+	const res = await fetch(`${getBaseUrl()}/sessions/widget-state?${params}`, {
+		...(body && {
+			method: 'POST',
+			headers: {'Content-Type': 'application/json'},
+			body: JSON.stringify(body),
+		}),
+		signal: AbortSignal.timeout(20_000),
+	});
+	return {status: res.status, body: await res.json().catch(() => null)};
+}
+
 /** Visual identity of the connected server instance (label + theme overrides). */
 export const appearanceStore = writable<AppearanceInfo>(defaultAppearance);
 // The ONE app instance of the "Dot on the tab icon" choice (core/favicon-badge.ts):

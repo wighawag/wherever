@@ -39,6 +39,9 @@ describe('readWidgetMessage', () => {
 		['size', 6],
 		['error', 300],
 		['draft', 200_000],
+		['touched', 0],
+		['state', 262_144],
+		['send', 8000],
 	])('takes a %s of at most %i characters', (widget, max) => {
 		const read = (value: string) =>
 			readWidgetMessage({source: own, data: {widget, value}}, frame);
@@ -68,10 +71,10 @@ describe('frameDocument', () => {
 		expect(doc).not.toContain('\u2028');
 	});
 
-	it('gives a draft to the frame without a tag in it', () => {
+	it('gives a draft and a state to the frame without a tag in it', () => {
 		const doc = frameDocument('<p>x</p>', {
-			value: '{"#a":"</script><iframe> "}',
-			same: true,
+			draft: {value: '{"#a":"</script><iframe> "}', same: true},
+			state: '{"#a":"</script><iframe> "}',
 		});
 		expect(doc.split('</script>').length).toBe(2);
 		expect(doc).not.toContain('<iframe');

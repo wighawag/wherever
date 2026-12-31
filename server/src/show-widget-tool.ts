@@ -15,7 +15,7 @@ const WILL_NOT_WORK: Array<[RegExp, string]> = [
   [/(?<![\w$.]|function )(?:window\.)?(?:alert|confirm|prompt)\s*\(/, 'alert, confirm and prompt do nothing: show it in the page.'],
   [/<a\b[^>]*\shref\s*=\s*["']?https?:/i, 'links to other pages do not open.'],
   [/\shref\s*=\s*["']?\s*javascript:(?!\s*(?:void\b|;|["']))/i, 'javascript: links do not run: use a button with a click handler.'],
-  [/\b(?:localStorage|sessionStorage|indexedDB)\b/, 'there is no storage.'],
+  [/\b(?:localStorage|sessionStorage|indexedDB)\b/, 'there is no storage: use pi.state and pi.save().'],
 ];
 
 /**
@@ -36,8 +36,10 @@ export function createShowWidgetTool(): ToolDefinition {
       'Give the whole page in `html`, with its CSS and JavaScript inline. ' +
       'It runs in a locked frame: no network (no fetch, no CDN scripts, no remote images or fonts), no iframe or link elements, no document.write, no storage, no popups, no links to other pages, no alert, confirm or prompt. ' +
       'Draw with SVG or canvas; images only as data: URLs. ' +
-      'You do not see what the user does in it, and it cannot send you anything: ask them to tell you. ' +
-      'What they fill in is kept in form fields that have an id or a name, also in the next version; other state is lost when the widget restarts, which happens when they scroll far away or reload. ' +
+      'It restarts when the user scrolls far away or reloads, so keep what matters: `pi.state` is an object that holds what was last saved ({} at first) and `pi.save()` saves it, up to 256 KB of JSON. Draw the page from pi.state at the start, and save after each change. ' +
+      'The next version and the user\'s other devices get it too; when another device saves, pi.state is updated and the window gets a "pi-state" event: draw again. ' +
+      'Form fields with an id or a name keep what the user typed without any code. ' +
+      '`pi.send(value)` offers a text or a plain object, at most 8000 characters, to the user, who reads it and presses Send or Discard; if sent, it reaches you as their message in <widget-send widget="name">. Call it from a button. You see nothing else of what they do in the widget. ' +
       'It is often read on a phone 320 px wide: make it fluid, with nothing wider than the screen and touch targets of 44 px. ' +
       'The page is dark and basic elements are styled; use the CSS variables --bg --surface --border --text --muted --accent --good --warn --bad, and class "main" for the main button. ' +
       'To change a widget, call show_widget again with the same `name` and the whole new page.',

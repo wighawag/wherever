@@ -13,6 +13,7 @@ import {extractSayText} from '$lib/core/speak';
 import {extractHumanAskArgs} from '$lib/core/human-ask-card';
 import {parseArgsObject} from './tool-args';
 import {parseSkillInvocation, type ChatMessage} from '$lib/wherever';
+import {parseOfferMessage} from '$lib/widgets/widget-send';
 
 // The piState slice that drives message filtering. Kept structural (no import of
 // the store) so this stays a pure function of its arguments.
@@ -80,6 +81,8 @@ export function formatTime(timestamp: number) {
 // the same compact skill chip.
 export function parseUserMessage(content: string) {
 	if (!content) return {cleanContent: '', attachments: [], skill: null};
+	const offer = parseOfferMessage(content);
+	if (offer) return {cleanContent: '', attachments: [], skill: null, offer};
 	const skill = parseSkillInvocation(content);
 	if (skill) return {cleanContent: '', attachments: [], skill};
 	const lines = content.split('\n');

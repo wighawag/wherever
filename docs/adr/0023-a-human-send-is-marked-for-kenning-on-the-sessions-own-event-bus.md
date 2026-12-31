@@ -29,3 +29,5 @@ We decided:
 - Third-party extensions that branched on `source === 'interactive'` for web `/` messages now see `extension`, as they already did in CLI-bridge sessions.
 
 Rename note (2026-11-22): this ADR was written when shipmates was called kenning (packages `kenning` and `kenning-pi`, now `shipmates` and `@shipmates/pi`; shipmates spec D38). Its text now uses the new names throughout: the `shipmates:human-input` events, `Symbol.for('shipmates.host')`, the `shipmates_*` frames and bridge ops, the `shipmates-*.json` state files and the `shipmates.enabled` switch were all `kenning` before. The decision itself did not change.
+
+Widget note (2026-12-31): a value a widget offers with `pi.send` counts as the human's message too, although an agent wrote the widget. The human reads the exact text outside the widget's frame and presses Send; nothing is sent without that. It is an ordinary web send, wrapped as `<widget-send widget="name">` by wherever and not by the widget, so the transcript says where the words came from.

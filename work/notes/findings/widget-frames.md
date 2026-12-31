@@ -23,4 +23,5 @@ Measured for the spec `widgets`. "Locked" is `<iframe sandbox="allow-scripts" sr
 - **Frames below the visible area report a height of 0 and are then paused,** observers included. Measure again by timer, and ignore 0.
 - **A reconnect rebuilds the frame** if it is keyed by message id, since wherever gives history messages new ids on each resync. Typed values were lost until the key was made stable.
 - **A trusted app survives a session switch** only when its frame lives outside the chat list. over-my-shoulder needed no change to run this way.
+- **Playwright's Firefox loses the first click into a frame** while a field of the page has the focus: the frame gets the focus, the field in it does not, and text typed then is lost. Any iframe on any page does it. Not seen in Chromium, not tried in a Firefox driven by hand.
 - **What survives a killed browser:** a `localStorage` write is lost when every process is killed 0.3 or 3 seconds later, and kept after 8, in both browsers. An IndexedDB transaction with `durability: 'strict'` that completed is kept in all cases.

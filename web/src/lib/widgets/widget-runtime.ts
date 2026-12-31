@@ -1,12 +1,13 @@
 /**
  * What wherever puts in front of every widget's own HTML: the look, and a
- * script that reports the height, the errors and what the user filled in.
+ * script that reports the height, the errors and what the user filled in, and
+ * gives the widget its `pi`: `state`, `save()` and `send()`.
  *
  * It is written into the frame BY the lock, together with the widget, so it runs
  * in the same jail with nothing the widget does not have. The widget can change
  * or fake all of it: whoever reads its messages must treat them as the widget's.
  */
-import {MAX_DRAFT, MAX_ERROR} from './limits';
+import {MAX_DRAFT, MAX_ERROR, MAX_SEND, MAX_STATE} from './limits';
 
 const STYLE = `:root{color-scheme:dark;--bg:#111;--surface:#1c1c1e;--border:#333;--text:#eee;--muted:#999;--accent:#3b82f6;--good:#34d399;--warn:#fbbf24;--bad:#fb7185;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--text)}
 *{box-sizing:border-box}
@@ -24,8 +25,16 @@ input[type=range]{padding:0}`;
  * the same HTML (`same`). Values go back through the events a user would cause,
  * so the widget's own code follows; each at most once, and never over something
  * the user already touched.
+ *
+ * What the user filled in is kept on the device, what the widget saves on the
+ * server, and most widgets do both with the same field. So a value is marked as
+ * saved once the widget saved it: when it is in the state as a text or under the
+ * field's name, or when it is the last thing the user changed. A marked value is given back only while the state is
+ * still the one this device left. After another device saved, the state speaks
+ * for it, or an old value would come back and be saved over the new one. What was
+ * never saved is always given back.
  */
-const SCRIPT = String.raw`((saved, same) => {
+const SCRIPT = String.raw`((given, same, state) => {
 /* Kept now: widgets often have a variable called parent. */
 const page = parent;
 const post = (widget, value) => page.postMessage({widget, value: String(value)}, '*');
@@ -57,13 +66,61 @@ addEventListener('resize', () => { last = 0; size(); });
    the page around the frame. After the widget's own handlers.
    A javascript: link does nothing in a widget, whatever we do here. */
 addEventListener('click', e => {
-	const link = e.target.closest?.('a[href]');
-	const to = link?.getAttribute('href') ?? '';
+	/* Not e.target: that is the host of a shadow root. */
+	const link = e.composedPath().find(n => n.localName === 'a' && (n.hasAttribute('href') || n.hasAttribute('xlink:href')));
+	const to = link?.getAttribute('href') ?? link?.getAttribute('xlink:href') ?? '';
 	if (!link || e.defaultPrevented || /^\s*javascript:/i.test(to)) return;
 	e.preventDefault();
 	if (to[0] === '#') document.getElementById(to.slice(1))?.scrollIntoView();
 	else report('Links to other pages do not open in a widget');
 });
+
+/* What the widget keeps. 'known' is the text the page has too. */
+const isObject = v => typeof v === 'object' && v !== null;
+const digest = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 + s.charCodeAt(i)) | 0; return s.length + '.' + h; };
+let known = '{}';
+const pi = {state: {}};
+try { const v = JSON.parse(state || '{}'); if (isObject(v)) { pi.state = v; known = state || '{}'; } } catch {}
+let posted = -1000, posting = 0;
+const postState = () => { clearTimeout(posting); posting = 0; posted = performance.now(); post('state', known); };
+pi.save = () => {
+	if (!isObject(pi.state)) return report('pi.state must be an object');
+	const now = JSON.stringify(pi.state);
+	if (now === known) return;
+	if (new TextEncoder().encode(now).length > ${MAX_STATE}) return report('pi.state is over 256 KB, so it was not saved');
+	known = now;
+	markSaved();
+	const wait = posted + 100 - performance.now();
+	if (wait <= 0) postState();
+	else posting ||= setTimeout(postState, wait);
+};
+addEventListener('pagehide', () => { if (posting) postState(); });
+/* In place, for a widget that kept hold of the object. */
+addEventListener('message', e => {
+	if (e.source !== page || e.data?.widget !== 'state' || posting || e.data.value === known) return;
+	const next = JSON.parse(e.data.value);
+	known = e.data.value;
+	if (isObject(pi.state) && !Array.isArray(pi.state) && !Array.isArray(next)) {
+		for (const k of Object.keys(pi.state)) delete pi.state[k];
+		Object.assign(pi.state, next);
+	} else pi.state = next;
+	dropSaved();
+	keep();
+	dispatchEvent(new Event('pi-state'));
+});
+
+/* What is sent is what the user reads, so an object becomes lines of text. */
+const one = v => typeof v !== 'string' ? JSON.stringify(v) : v.includes('\n') ? '\n  ' + v.replaceAll('\n', '\n  ') : v;
+pi.send = value => {
+	if (value instanceof FormData) value = Object.fromEntries(value);
+	const text = !isObject(value) ? String(one(value) ?? '') : typeof value.toJSON === 'function' ? one(value.toJSON())
+		: Array.isArray(value) ? value.map(v => '- ' + one(v)).join('\n')
+		: Object.entries(value).map(([k, v]) => k + ': ' + one(v)).join('\n');
+	if (!text.trim()) report('pi.send: there is nothing to send');
+	else if (text.length > ${MAX_SEND}) report('pi.send: over ${MAX_SEND} characters, so it was not offered');
+	else post('send', text);
+};
+window.pi = pi;
 
 const FIELDS = 'input:not([type=password],[type=file],[type=hidden],[type=submit],[type=button],[type=image],[type=reset]),textarea,select';
 const fields = () => {
@@ -84,14 +141,59 @@ const read = el => el.type === 'checkbox' || el.type === 'radio' ? el.checked
 	: el.type === 'select-multiple' ? [...el.selectedOptions].map(o => o.value) : el.value;
 const values = {__proto__: null};
 let waiting = {__proto__: null};
-try { waiting = Object.assign(waiting, JSON.parse(saved || '{}')); } catch {}
+/* Saved by the widget, in the state with this digest. */
+let marked = {__proto__: null}, of = '';
+try {
+	const d = JSON.parse(given || '{}');
+	Object.assign(waiting, d.values);
+	for (const k of d.saved ?? []) marked[k] = true;
+	of = d.of;
+} catch {}
 Object.assign(values, waiting);
+const dropSaved = () => {
+	for (const k in marked) { delete values[k]; delete waiting[k]; }
+	marked = {__proto__: null};
+	of = digest(known);
+};
+if (of !== digest(known)) dropSaved();
 if (!same) for (const k in waiting) if (k[0] === '?') { delete waiting[k]; delete values[k]; }
 
-let sent = JSON.stringify(values);
+/* The field the user changed last, until they click on something. */
+let changed, clicked, savedInClick = false;
+/* Is it under the field's id or name, in the state or in an object right in it?
+   A box that is not ticked is often just not there. */
+const isUnderName = (el, v) => {
+	const box = typeof v === 'boolean', text = x => Array.isArray(x) ? x.join('\n') : String(x).trim();
+	const same = x => !box ? text(x) === text(v) : (Array.isArray(x) ? x.includes(el.value) : typeof x === 'string' ? x === el.value : !!x) === v;
+	let named = false;
+	for (const o of [pi.state, ...Object.values(pi.state)]) for (const name of [el.id, el.name]) {
+		if (!name || !isObject(o) || !Object.hasOwn(o, name)) continue;
+		if (same(o[name])) return true;
+		named = true;
+	}
+	return v === true ? el.hasAttribute('value') && known.includes(JSON.stringify(el.value)) : v === false && !named;
+};
+let keeping = 0;
+const markSaved = () => {
+	of = digest(known);
+	savedInClick = true;
+	for (const [k, el] of fields()) {
+		if (!(k in values)) continue;
+		const v = values[k], text = typeof v === 'string' && v.trim();
+		const inText = text && (known.includes(JSON.stringify(v)) || (k === changed && known.includes(JSON.stringify(text).slice(1, -1))));
+		if (inText || (!text && k === changed) || isUnderName(el, v)) marked[k] = true;
+	}
+	/* A slider that saves as it moves does this at each picture, and the page
+	   stops a widget that says too much. */
+	keeping ||= setTimeout(() => { keeping = 0; keep(); }, 100);
+};
+addEventListener('click', e => { if (e.isTrusted) { changed = undefined; clicked = e.target; savedInClick = false; } }, true);
+
+const draft = () => JSON.stringify({values, saved: Object.keys(marked), of});
+let sent = draft();
 const keep = () => {
 	for (const [k, el] of fields()) if (k in values && !(k in waiting)) values[k] = read(el);
-	const now = JSON.stringify(values);
+	const now = draft();
 	if (now === sent || now.length > ${MAX_DRAFT}) return;
 	sent = now;
 	post('draft', now);
@@ -104,6 +206,7 @@ const giveBackSome = () => {
 		if (!el.isConnected) return true;
 		const v = waiting[k];
 		delete waiting[k];
+		changed = k;
 		if (typeof v === 'boolean') {
 			if (el.checked !== v && (v || el.type !== 'radio')) el.click();
 			continue;
@@ -115,9 +218,19 @@ const giveBackSome = () => {
 		el.dispatchEvent(new Event('change', {bubbles: true}));
 	}
 };
+let touchedAt = -1000;
 const touched = e => {
 	if (!e.isTrusted) return;
-	for (const [k, el] of fields()) if (el === e.target) { delete waiting[k]; values[k] = read(el); }
+	if (performance.now() - touchedAt > 500) { touchedAt = performance.now(); post('touched', ''); }
+	for (const [k, el] of fields()) if (el === e.target) {
+		const now = read(el);
+		if (values[k] !== now) delete marked[k];
+		delete waiting[k];
+		values[k] = now;
+		changed = k;
+		/* A checkbox: the widget hears the click before we hear the change. */
+		if (typeof now === 'boolean' && clicked === el && savedInClick) marked[k] = true;
+	}
 	keep();
 };
 addEventListener('input', touched, true);
@@ -146,14 +259,19 @@ const literal = (v: unknown) =>
 		.replace(/\u2028/g, '\\u2028')
 		.replace(/\u2029/g, '\\u2029');
 
-export interface FrameDraft {
-	/** As the frame sent it. Never parsed outside a frame. */
-	value: string;
-	/** It was made in this very HTML, not in another version. */
-	same: boolean;
+/** What a frame gets to start with. Neither text is parsed outside a frame. */
+export interface Given {
+	draft?: {
+		/** As the frame sent it. */
+		value: string;
+		/** It was made in this very HTML, not in another version. */
+		same: boolean;
+	};
+	/** What `pi.save()` last kept. */
+	state?: string;
 }
 
 /** The widget's HTML with the runtime in front of it. */
-export function withRuntime(html: string, draft?: FrameDraft): string {
-	return `<style>${STYLE}</style><script>${SCRIPT}(${literal(draft?.value ?? '')},${!!draft?.same})</${'script'}>${html}`;
+export function withRuntime(html: string, {draft, state}: Given = {}): string {
+	return `<style>${STYLE}</style><script>${SCRIPT}(${literal(draft?.value ?? '')},${!!draft?.same},${literal(state ?? '')})</${'script'}>${html}`;
 }

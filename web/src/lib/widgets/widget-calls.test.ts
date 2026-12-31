@@ -80,6 +80,19 @@ describe('widgetCalls', () => {
 		expect(widgetCalls([call, refused], 's').size).toBe(0);
 	});
 
+	it('gives each of several cut off calls its own result', () => {
+		const cut = (name: string) =>
+			fromHistory({name, html}, {interrupted: true});
+		const result = (isError: boolean) =>
+			live({}, {toolArgs: '', toolOutput: 'x', isError});
+		const [a, b] = [cut('A'), cut('B')];
+		const names = (list: ChatMessage[]) =>
+			[...widgetCalls(list, 's').values()].map((c) => c.name).sort();
+		expect(names([a, b, result(false), result(false)])).toEqual(['A', 'B']);
+		expect(names([a, b, result(true), result(false)])).toEqual(['B']);
+		expect(names([a, b, result(false)])).toEqual(['A']);
+	});
+
 	it('leaves alone what is no widget', () => {
 		const list = [
 			live({name: 'A'}),

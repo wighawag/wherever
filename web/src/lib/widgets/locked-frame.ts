@@ -3,10 +3,10 @@
  * only then makes the frame, so no caller can forget a part of the lock.
  */
 import {frameDocument} from './frame-document';
-import {MAX_DRAFT, MAX_ERROR} from './limits';
+import {MAX_DRAFT, MAX_ERROR, MAX_SEND, MAX_STATE} from './limits';
 import {pageLocksWidgets} from './page-rule';
 import {WidgetRuns} from './widget-runs';
-import type {FrameDraft} from './widget-runtime';
+import type {Given} from './widget-runtime';
 
 /** `allow-same-origin` must never be added: wherever's storage holds the login
  * token. `allow-forms` only lets a form's submit event fire, the frame's CSP
@@ -22,6 +22,12 @@ const MESSAGES = {
 	error: MAX_ERROR,
 	/** What the user filled in: kept as it is, and only ever given to a frame. */
 	draft: MAX_DRAFT,
+	/** The user filled something in. */
+	touched: 0,
+	/** What it saves, all of it. Kept as it is too. */
+	state: MAX_STATE,
+	/** What it offers to send. Nothing is sent before the user says so. */
+	send: MAX_SEND,
 } as const;
 
 export type WidgetMessage = {type: keyof typeof MESSAGES; value: string};
@@ -53,8 +59,8 @@ export interface OpenWidget {
 	key: string;
 	title: string;
 	html: string;
-	/** What the user filled in before, for the frame to put back. */
-	draft?: FrameDraft;
+	/** What it had before: filled in by the user, and saved by itself. */
+	given?: Given;
 	/** The user pressed Run on a widget that was held back. */
 	askedByUser?: boolean;
 	onMessage?: (message: WidgetMessage) => void;
@@ -63,7 +69,13 @@ export interface OpenWidget {
 }
 
 export type OpenedWidget =
-	| {status: 'running'; frame: HTMLIFrameElement; close: () => void}
+	| {
+			status: 'running';
+			frame: HTMLIFrameElement;
+			close: () => void;
+			/** Another device saved this state. */
+			tell: (state: string) => void;
+	  }
 	/** This page cannot lock a widget: say to open the session in wherever. */
 	| {status: 'page-cannot-lock'}
 	/** Held back until the user asks, see `StartResult`. */
@@ -79,7 +91,7 @@ export async function openWidget(
 ): Promise<OpenedWidget> {
 	if (!(await pageLocksWidgets())) return {status: 'page-cannot-lock'};
 	// Before the run is written down: if this fails, nothing ran.
-	const srcdoc = frameDocument(widget.html, widget.draft);
+	const srcdoc = frameDocument(widget.html, widget.given);
 	if (widget.askedByUser) await runs.startAnyway(widget.key);
 	else {
 		const answer = await runs.start(widget.key);
@@ -95,6 +107,14 @@ export async function openWidget(
 	let open = true;
 	let second = 0;
 	let said = 0;
+	/** Told before there was anyone to hear it. */
+	let waiting: string | undefined;
+	let locked = false;
+	const tell = (state: string) => {
+		// Its origin has no name to give here. Nobody else can be in this frame.
+		if (!locked) waiting = state;
+		else frame.contentWindow?.postMessage({widget: 'state', value: state}, '*');
+	};
 	const onMessage = (e: MessageEvent) => {
 		if (!e.source || e.source !== frame.contentWindow) return;
 		const now = Math.floor(performance.now() / 1000);
@@ -109,6 +129,12 @@ export async function openWidget(
 			return;
 		}
 		const message = readWidgetMessage(e, frame);
+		if (message?.type === 'locked') {
+			// The runtime is in place by now: it is written in the same task.
+			locked = true;
+			if (waiting !== undefined) tell(waiting);
+			waiting = undefined;
+		}
 		if (message) widget.onMessage?.(message);
 	};
 	window.addEventListener('message', onMessage);
@@ -121,5 +147,5 @@ export async function openWidget(
 		frame.remove();
 		runs.stop(widget.key);
 	}
-	return {status: 'running', frame, close};
+	return {status: 'running', frame, close, tell};
 }

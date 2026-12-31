@@ -41,7 +41,8 @@ import {
 	readBootCache,
 	retainCurrentServer,
 } from './core/instant-resume';
-import {widgetDrafts} from './widgets/widget-drafts';
+import {clearDevice} from './widgets/device-store';
+import {WidgetStates} from './widgets/widget-states';
 import {NO_VERDICT, nextVerdict} from './widgets/widget-permission';
 import {
 	setCurrentSession,
@@ -56,7 +57,9 @@ import {
 	applyAssistantPointer,
 	applyShipmatesUpdate,
 	quotaStore,
+	requestWidgetState,
 	shipmatesStore,
+	widgetsEnabledStore,
 } from './session-store';
 
 export type {ChatMessage, WhereverState};
@@ -663,13 +666,17 @@ export function flushConversationCache() {
 	cacheWrites.flush();
 }
 
+/** What widgets saved, on the server (widgets/widget-states.ts). */
+export const widgetStates = new WidgetStates(requestWidgetState, getBaseUrl);
+
 /**
  * Both Disconnect actions (and ONLY those): wipe the cache. Never called from
  * the shared disconnect(), which Connect and Reconnect also use.
  */
 export function clearConversationCache() {
 	void clearCacheOnDisconnect(conversationCache, cacheWrites);
-	widgetDrafts.clear();
+	widgetStates.forget();
+	clearDevice();
 }
 
 /** Boot: the cached record for the hash session under the current key, or null. */
@@ -924,6 +931,7 @@ client.onMessage((msg) => {
 			// server decides what it changes, and ignores it while the assistant is
 			// not active.
 			reportTimezoneIfMoved((frame) => client.send(frame));
+			if (get(widgetsEnabledStore)) void widgetStates.connected();
 			break;
 		}
 
@@ -992,6 +1000,10 @@ client.onMessage((msg) => {
 		case 'models_changed':
 			// A provider sign-in/out or a new default model (provider-auth.ts).
 			fetchModels();
+			break;
+
+		case 'widget_state':
+			widgetStates.changed(msg);
 			break;
 
 		case 'quota_update':

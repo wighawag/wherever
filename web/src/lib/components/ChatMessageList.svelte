@@ -1221,8 +1221,10 @@
 									isError={!!msg.isError}
 									output={msg.toolOutput ?? ''}
 									permission={widgetPermission}
+									sessionFile={sessionInfo.sessionFile ?? ''}
 									scroller={messageList}
 									onresized={onWidgetResized}
+									ontouched={() => (cameBack = false)}
 								/>
 							{:else if msg.role === 'tool'}
 								{#if $piState.hideTools && !isFirstClassTool(msg.toolName) && !isAssociatedWithForceCommand(msg)}
@@ -1771,7 +1773,20 @@
 								<ShipmatesCard {msg} />
 							{:else}
 								{@const parsedUserMsg = parseUserMessage(msg.content)}
-								{#if parsedUserMsg.skill}
+								{#if parsedUserMsg.offer}
+									<!-- What a widget offered and the user sent, as the bar showed it. -->
+									<div
+										class="chat-selectable text-sm leading-relaxed wrap-anywhere"
+										data-widget-sent
+									>
+										<div class="text-xs opacity-80">
+											From the widget “{parsedUserMsg.offer.name}”
+										</div>
+										<div class="whitespace-pre-wrap">
+											{parsedUserMsg.offer.text}
+										</div>
+									</div>
+								{:else if parsedUserMsg.skill}
 									<!-- A `/skill:<name> <args>` invocation. The message is stored/
 								     echoed EXPANDED (the full skill body). Display the compact
 								     invocation instead: a skill chip with the skill name, plus the
