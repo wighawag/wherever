@@ -361,6 +361,13 @@ export interface WhereverConfig {
      */
     maxAgeDays?: number;
     maxSessions?: number;
+    /**
+     * Folder holding the transcripts of SANDBOXED sessions (ADR 0031), laid out
+     * like pi's own (`<dir>/<folder>/<session>.jsonl`). They are listed beside
+     * the ordinary ones, and the server never runs one itself. Must not overlap
+     * pi's sessions folder. Unset (the default) = nothing extra is listed.
+     */
+    sandboxDir?: string;
   };
 }
 
@@ -787,12 +794,15 @@ async function runDiskScan(
     infos.push(info);
   }
 
-  // Evict entries whose files/directories are gone (deleted sessions).
+  // Evict entries whose files/directories are gone (deleted sessions). Only
+  // THIS root's: the caches are shared with the sandbox transcripts' root, and a
+  // pass over one must not make the next pass over the other re-read everything.
+  const rootPrefix = sessionsRoot.endsWith(path.sep) ? sessionsRoot : sessionsRoot + path.sep;
   for (const key of diskSessionCache.keys()) {
-    if (!seenFiles.has(key)) diskSessionCache.delete(key);
+    if (key.startsWith(rootPrefix) && !seenFiles.has(key)) diskSessionCache.delete(key);
   }
   for (const key of dirCwdCache.keys()) {
-    if (!seenDirs.has(key)) dirCwdCache.delete(key);
+    if (key.startsWith(rootPrefix) && !seenDirs.has(key)) dirCwdCache.delete(key);
   }
 
   if (readCount >= SCAN_LOG_MIN_READS) {
@@ -806,6 +816,15 @@ async function runDiskScan(
   return infos;
 }
 
+import {
+  SANDBOX_CAPABILITY,
+  SANDBOX_FORK_REFUSAL,
+  SANDBOX_HOST_REFUSAL,
+  entriesCarrySandboxMarker,
+  fileCarriesSandboxMarker,
+  isInsideDir,
+  resolveSandboxDir,
+} from './sandbox-sessions.js';
 export { getWhereverConfigDir, getWhereverConfigPath, defaultWhereverConfig } from './config-dir.js';
 import { getWhereverConfigDir, getWhereverConfigPath, defaultWhereverConfig } from './config-dir.js';
 
@@ -1161,6 +1180,8 @@ export interface CliTrackedSession {
   // `agent_settled` (it forwards pi's settle event), `cli_request`. Empty for an
   // older extension that sends none.
   capabilities: string[];
+  /** The bridge is a sandbox runner (ADR 0031): never handed back to a server agent. */
+  sandboxed?: boolean;
 }
 
 export type TrackedSession = ServerTrackedSession | CliTrackedSession;
@@ -1596,8 +1617,54 @@ export class SessionPool {
     if (!resolvedFile.endsWith('.jsonl')) return false;
     const sessionsDir = this.getSessionsDir();
     const normalized = path.resolve(resolvedFile);
-    return normalized === sessionsDir || normalized.startsWith(sessionsDir + path.sep);
+    if (normalized === sessionsDir || normalized.startsWith(sessionsDir + path.sep)) return true;
+    const sandboxDir = this.getSandboxDir();
+    return sandboxDir !== undefined && normalized.startsWith(sandboxDir + path.sep);
   }
+
+  /** The last `sessions.sandboxDir` problem logged, so it is said once, not per request. */
+  private sandboxDirProblem: string | undefined;
+
+  /** The folder of sandboxed transcripts (`sessions.sandboxDir`), when configured and usable. */
+  getSandboxDir(): string | undefined {
+    return this.checkSandboxDir(getWhereverConfig().sessions?.sandboxDir);
+  }
+
+  /** `getSandboxDir` for a config already read. */
+  private checkSandboxDir(raw: unknown): string | undefined {
+    if (raw === undefined) return undefined;
+    const { dir, problem } = resolveSandboxDir(raw, this.getSessionsDir());
+    if (problem && problem !== this.sandboxDirProblem) {
+      console.error(`[wherever] ignoring sessions.sandboxDir: ${problem}`);
+    }
+    this.sandboxDirProblem = problem;
+    return dir;
+  }
+
+  /**
+   * Files a sandbox runner registered in this process. It keeps a session
+   * protected whose transcript is not written yet, wherever it lives.
+   */
+  private readonly sandboxFiles = new Set<string>();
+
+  /**
+   * Is this a SANDBOXED session (ADR 0031)? By its bridge, its folder or its
+   * marker (sandbox-sessions.ts). True means: never build a server agent for it.
+   */
+  isSandboxedSession(sessionFileOrId: string): boolean {
+    const tracked = this.getSession(sessionFileOrId);
+    // A server agent only exists for a session that passed the check at its build.
+    if (tracked?.type === 'server') return false;
+    if (tracked?.sandboxed) return true;
+    const file = tracked?.sessionFile ?? normalizeSessionFile(sessionFileOrId);
+    if (this.sandboxFiles.has(file)) return true;
+    const dir = this.getSandboxDir();
+    if (dir !== undefined && isInsideDir(dir, file)) return true;
+    return fileCarriesSandboxMarker(file);
+  }
+
+  /** Called when the runner of a sandboxed session goes away (index.ts tells its viewers). */
+  onSandboxOffline?: (sessionFile: string, sessionId: string) => void;
 
   /**
    * Populate the session-listing cache in the background at startup, so the
@@ -1848,7 +1915,7 @@ export class SessionPool {
   async readSessionFolderMeta(
     sessionFileOrId: string,
   ): Promise<
-    | { sessionFile: string; sessionId: string; cwd: string; readOnly: boolean; folderMissing: boolean }
+    | { sessionFile: string; sessionId: string; cwd: string; readOnly: boolean; folderMissing: boolean; sandboxed: boolean }
     | { error: string }
   > {
     const resolved = await this.resolveSessionFile(sessionFileOrId);
@@ -1868,12 +1935,14 @@ export class SessionPool {
       sessionId = header.id;
       cwd = normalizePath(header.cwd || process.cwd());
     }
+    const sandboxed = this.isSandboxedSession(resolvedFile);
     return {
       sessionFile: resolvedFile,
       sessionId,
       cwd,
       readOnly: this.isReadOnlyCwd(cwd),
-      folderMissing: !(await this.folderExists(cwd)),
+      folderMissing: !sandboxed && !(await this.folderExists(cwd)),
+      sandboxed,
     };
   }
 
@@ -1907,6 +1976,11 @@ export class SessionPool {
          */
         folderMissing: boolean;
         resident: boolean;
+        /**
+         * A sandboxed session (ADR 0031). Its cwd is only a label here (the work
+         * happens in the sandbox), so it is never `folderMissing`.
+         */
+        sandboxed: boolean;
       }
     | { error: string }
   > {
@@ -1917,6 +1991,7 @@ export class SessionPool {
     const resolvedFile = resolved.resolvedFile;
 
     const residentTracked = this.sessions.get(resolvedFile);
+    const sandboxed = this.isSandboxedSession(resolvedFile);
     if (residentTracked) {
       return {
         sessionFile: resolvedFile,
@@ -1925,8 +2000,9 @@ export class SessionPool {
         model: residentTracked.model,
         history: await this.getSessionHistoryWindow(resolvedFile, limit),
         readOnly: this.isReadOnlyCwd(residentTracked.cwd),
-        folderMissing: !(await this.folderExists(residentTracked.cwd)),
+        folderMissing: !sandboxed && !(await this.folderExists(residentTracked.cwd)),
         resident: true,
+        sandboxed,
       };
     }
 
@@ -1951,8 +2027,9 @@ export class SessionPool {
         model,
         history,
         readOnly: this.isReadOnlyCwd(cwd),
-        folderMissing: !(await this.folderExists(cwd)),
+        folderMissing: !sandboxed && !(await this.folderExists(cwd)),
         resident: false,
+        sandboxed,
       };
     } catch (err) {
       return { error: (err as Error).message };
@@ -1997,6 +2074,10 @@ export class SessionPool {
     if (this.pendingSessions.has(resolvedFile)) {
       return this.pendingSessions.get(resolvedFile)!;
     }
+
+    // Before anything is opened or built (ADR 0031). buildServerAgent refuses it
+    // again, for every other route.
+    if (this.isSandboxedSession(resolvedFile)) return { tracked: null as any, error: SANDBOX_HOST_REFUSAL };
 
     const loadPromise = (async () => {
       try {
@@ -2490,6 +2571,7 @@ export class SessionPool {
       return { error: resolved.error ?? 'Could not resolve session' };
     }
     const sourceFile = resolved.resolvedFile;
+    if (this.isSandboxedSession(sourceFile)) return { error: SANDBOX_FORK_REFUSAL };
 
     try {
       const sessionManager = SessionManager.open(sourceFile);
@@ -2577,10 +2659,15 @@ export class SessionPool {
     };
     let tracked: TrackedSession;
     if (opts.fork) {
+      if (this.isSandboxedSession(opts.fork.sessionFile)) return { error: SANDBOX_FORK_REFUSAL };
       let file: string | undefined;
       try {
         const sessionDir = SessionManager.create(folder).getSessionDir();
         const source = SessionManager.open(opts.fork.sessionFile, sessionDir, folder);
+        // Again on what was really opened: pi expands `~/` and `file://`, so the
+        // check above may have looked at another path.
+        const opened = source.getSessionFile();
+        if (entriesCarrySandboxMarker(source.getEntries()) || (opened && this.isSandboxedSession(opened))) return { error: SANDBOX_FORK_REFUSAL };
         const leaf = opts.fork.entryId ?? source.getLeafId();
         if (opts.fork.entryId && !source.getEntry(opts.fork.entryId)) return { error: `no entry ${opts.fork.entryId} in ${opts.fork.sessionFile}` };
         file = leaf ? source.createBranchedSession(leaf) : undefined;
@@ -2658,7 +2745,8 @@ export class SessionPool {
   findActiveSessionByCwd(cwd: string): TrackedSession | null {
     const normalizedCwd = normalizePath(cwd);
     for (const s of this.sessions.values()) {
-      if (s.cwd === normalizedCwd) return s;
+      // A sandboxed session works on its own copy: it never occupies the folder.
+      if (s.cwd === normalizedCwd && !(s.type === 'cli' && s.sandboxed)) return s;
     }
     return null;
   }
@@ -2679,6 +2767,7 @@ export class SessionPool {
 
     const normalizedTargetCwd = normalizePath(targetCwd);
     for (const s of this.sessions.values()) {
+      if (s.type === 'cli' && s.sandboxed) continue;
       if (s.cwd === normalizedTargetCwd && s.clients.size > 0 && !ignore?.(s)) {
         return { conflict: true, otherSessionId: s.sessionId, otherCwd: s.cwd };
       }
@@ -2712,6 +2801,16 @@ export class SessionPool {
     return { messages: read.messages, totalCount: read.totalCount, offset: read.offset };
   }
 
+  /** A history window straight from a transcript, for a session with no pool entry (an offline sandboxed one). */
+  async getDiskHistoryWindow(
+    sessionFile: string,
+    limit: number,
+    beforeOffset?: number,
+  ): Promise<{ messages: HistoryMessage[]; totalCount: number; offset: number }> {
+    const read = await readTranscriptWindow(sessionFile, limit, beforeOffset);
+    return { messages: read.messages, totalCount: read.totalCount, offset: read.offset };
+  }
+
   /**
    * List session folders.
    * - view='default' (the dashboard's main list): excludes `sessions.ignore`
@@ -2741,6 +2840,9 @@ export class SessionPool {
     const starred = this.getStarred();
     const closed = this.getClosed();
     const cfg = getWhereverConfig().sessions;
+    // From the config read above: nothing after the scan reads it again (a
+    // disposed pool's warm-up must not, see pool-dispose-background.test.ts).
+    const sandboxDir = this.checkSandboxDir(cfg?.sandboxDir);
     const isIgnored = makeIgnoreMatcher(cfg?.ignore);
     const isReadOnly = makeIgnoreMatcher(cfg?.readOnly);
 
@@ -2752,19 +2854,41 @@ export class SessionPool {
       return view === 'readonly' ? isReadOnly(cwd) : !isReadOnly(cwd);
     };
 
-    const infos = await scanDiskSessions(
-      path.join(this.agentDir, 'sessions'),
-      folderWanted,
-      `/sessions (${view})`,
-      {
-        maxAgeDays: cfg?.maxAgeDays,
-        maxSessions: cfg?.maxSessions,
-        ...(starred.size > 0 ? { keep: (f: string) => starred.has(f) } : {}),
-      },
-    );
-    const folders = this.buildFolders(infos, view === 'readonly' ? isReadOnly : undefined, starred, closed);
+    const retention: SessionRetention = {
+      maxAgeDays: cfg?.maxAgeDays,
+      maxSessions: cfg?.maxSessions,
+      ...(starred.size > 0 ? { keep: (f: string) => starred.has(f) } : {}),
+    };
+    const infos = await scanDiskSessions(path.join(this.agentDir, 'sessions'), folderWanted, `/sessions (${view})`, retention);
+    if (sandboxDir) infos.push(...(await this.scanSandboxDir(sandboxDir, folderWanted, `/sessions (${view})`, retention)));
+    const folders = this.buildFolders(infos, view === 'readonly' ? isReadOnly : undefined, starred, closed, sandboxDir);
     await annotateFolderExistence(folders);
     return folders;
+  }
+
+  /**
+   * The transcripts of `sessions.sandboxDir`. A failure here costs the sandboxed
+   * sessions, never the ordinary listing.
+   */
+  private async scanSandboxDir(
+    dir: string,
+    folderWanted: (cwd: string) => boolean,
+    label: string,
+    retention?: SessionRetention,
+  ): Promise<DiskSessionInfo[]> {
+    try {
+      return await scanDiskSessions(dir, folderWanted, `${label} sandboxed`, retention);
+    } catch (err) {
+      console.error(`[wherever] could not list the sandboxed sessions in ${dir}:`, err);
+      return [];
+    }
+  }
+
+  /** Every session on disk, for a lookup by id or name: ordinary ones first. */
+  private async scanForLookup(): Promise<DiskSessionInfo[]> {
+    const sandboxDir = this.getSandboxDir();
+    const infos = await scanDiskSessions(path.join(this.agentDir, 'sessions'), () => true, 'session lookup');
+    return sandboxDir ? [...infos, ...(await this.scanSandboxDir(sandboxDir, () => true, 'session lookup'))] : infos;
   }
 
   /**
@@ -2778,7 +2902,7 @@ export class SessionPool {
     const tracked = this.getSession(sessionId);
     if (tracked) return { sessionFile: tracked.sessionFile, cwd: tracked.cwd };
     // By id ONLY: a session NAME equal to this id must not shadow the real one.
-    const infos = await scanDiskSessions(path.join(this.agentDir, 'sessions'), () => true, 'session lookup');
+    const infos = await this.scanForLookup();
     const found = infos.find((s) => s.id === sessionId);
     if (!found) return undefined;
     return { sessionFile: found.path, cwd: resolveSessionCwd(found.cwd) };
@@ -2794,11 +2918,7 @@ export class SessionPool {
     // Deliberately NOT retention-limited: retention governs what the dashboard
     // LISTS, not what can be opened, so a deep link to an old session must still
     // resolve.
-    const infos = await scanDiskSessions(
-      path.join(this.agentDir, 'sessions'),
-      () => true,
-      'session lookup',
-    );
+    const infos = await this.scanForLookup();
     return infos.find((s) => s.id === idOrName || s.name === idOrName);
   }
 
@@ -2820,6 +2940,7 @@ export class SessionPool {
     isReadOnly?: (cwd: string) => boolean,
     starred: ReadonlySet<string> = new Set(),
     closed: ReadonlySet<string> = new Set(),
+    sandboxDir?: string,
   ): FolderWithSessions[] {
     const folderMap = new Map<string, FolderSessionInfo[]>();
 
@@ -2865,6 +2986,9 @@ export class SessionPool {
         ...(s.parentSessionPath ? { parentSessionPath: normalizeSessionFile(s.parentSessionPath) } : {}),
         ...(starred.has(sessionPath) ? { starred: true } : {}),
         ...(closed.has(sessionPath) ? { closed: true } : {}),
+        ...((active?.type === 'cli' && active.sandboxed) || (sandboxDir && sessionPath.startsWith(sandboxDir + path.sep))
+          ? { sandboxed: true }
+          : {}),
       });
     }
 
@@ -2979,7 +3103,10 @@ export class SessionPool {
         // via bash_sudo_prompt, then finish in submitSudoPassword once the reply
         // arrives (server runs it locally; CLI forwards it to the extension).
         // Everything else about the `!command` UX is unchanged.
-        if (this.isSudoCommand(command)) {
+        // NEVER for a sandboxed session: its sandbox needs no password, and the
+        // user's host password must not be typed into one.
+        const sandboxed = tracked.type === 'cli' && tracked.sandboxed === true;
+        if (!sandboxed && this.isSudoCommand(command)) {
           const promptId = randomUUID();
           const now = Date.now();
           for (const [id, p] of this.pendingSudo) {
@@ -3487,6 +3614,9 @@ export class SessionPool {
     this.cancelIdleCheck(tracked.sessionFile);
 
     if (tracked.type === 'cli' && this.pinnedSessions.has(tracked.sessionFile)) return;
+    // A sandbox runner decides by itself when its sessions sleep; dropping the
+    // entry would only show the session as offline until it reconnects.
+    if (tracked.type === 'cli' && tracked.sandboxed) return;
     if (tracked.clients.size === 0 && tracked.isIdle) {
       tracked.idleTimer = setTimeout(() => {
         // Only the entry this timer was armed for: a replacement (a CLI
@@ -3558,7 +3688,7 @@ export class SessionPool {
     cliWs: WebSocket,
     isStreaming = false,
     opts: { isNew?: boolean; capabilities?: readonly string[] } = {},
-  ): Promise<{ tracked: TrackedSession; error?: string; interruptedTurn?: boolean; interruptedToolCall?: boolean }> {
+  ): Promise<{ tracked: TrackedSession; error?: string; sandboxRefused?: boolean; interruptedTurn?: boolean; interruptedToolCall?: boolean }> {
     // Canonicalize the CLI-reported path so it keys the same entry the server
     // would compute itself (see normalizeSessionFile). Without this, a CLI on a
     // different pi version can register a second, parallel session for the same
@@ -3574,6 +3704,19 @@ export class SessionPool {
     // entry (and take over a live agent for nobody).
     if (cliSocketClosed(cliWs)) return { tracked: null as any, error: 'CLI bridge closed while registering' };
     const existing = this.sessions.get(sessionFile);
+    // Sandboxed sessions (ADR 0031) and ordinary ones never swap sides. A plain
+    // terminal pi on a sandboxed transcript runs its tools on this machine, so
+    // showing it as the sandboxed session would lie; and a runner may only claim
+    // a transcript that is marked, in the sandbox folder, or not written yet.
+    const claimsSandbox = opts.capabilities?.includes(SANDBOX_CAPABILITY) === true;
+    const isSandbox = this.isSandboxedSession(sessionFile);
+    if (isSandbox && !claimsSandbox) {
+      return { tracked: null as any, sandboxRefused: true, error: 'This session is sandboxed: only its sandbox runner can connect it.' };
+    }
+    if (claimsSandbox && !isSandbox && (existing || fs.existsSync(sessionFile))) {
+      return { tracked: null as any, sandboxRefused: true, error: 'This is not a sandboxed session, so a sandbox runner cannot connect it.' };
+    }
+    if (claimsSandbox) this.sandboxFiles.add(sessionFile);
     let clients = new Set<string>();
     // A CLI registering for a session that already had a LIVE server-side agent
     // seizes control: we dispose that agent below. Disposing MID-TURN discards
@@ -3666,6 +3809,7 @@ export class SessionPool {
       capabilities: Array.isArray(opts.capabilities)
         ? opts.capabilities.filter((c): c is string => typeof c === 'string')
         : [],
+      ...(claimsSandbox ? { sandboxed: true } : {}),
     };
     // A session registered mid-turn is not idle; keep it from being idle-reaped.
     if (isStreaming) {
@@ -3675,7 +3819,8 @@ export class SessionPool {
 
     this.sessions.set(sessionFile, tracked);
     await serverTeardown;
-    if (opts.isNew === true && !existing) this.emitSessionCreated(sessionFile, normalizedCwd);
+    // A sandboxed session never becomes the assistant's.
+    if (opts.isNew === true && !existing && !claimsSandbox) this.emitSessionCreated(sessionFile, normalizedCwd);
     return { tracked, interruptedTurn, interruptedToolCall };
   }
 
@@ -3702,6 +3847,17 @@ export class SessionPool {
     const tracked = this.sessions.get(sessionFile);
     if (!tracked || tracked.type !== 'cli') return;
     if (tracked.cliWs !== closingWs) return;
+
+    if (tracked.sandboxed) {
+      // Never handed back: a server agent would run its tools on this machine
+      // (ADR 0031). End the turn for its viewers while the entry still resolves,
+      // drop it, and let index.ts show them the session as offline.
+      if (tracked.isStreaming) this.emitEvent(sessionFile, { type: 'agent_end' } as any);
+      this.dropSessionEntry(tracked);
+      console.log(`Sandbox runner disconnected for ${sessionFile}; the session is offline until it returns.`);
+      this.onSandboxOffline?.(sessionFile, tracked.sessionId);
+      return;
+    }
 
     this.cancelIdleCheck(sessionFile);
     this.sessions.delete(sessionFile);
@@ -3793,6 +3949,16 @@ export class SessionPool {
     limits?: SessionRunLimits;
     label: string;
   }): Promise<{ agentSession: AgentSession; conversationSignal: ConversationModeSignal; humanInput: HumanInputMarker }> {
+    // THE sandbox guard (ADR 0031): every server agent is built here, and one for
+    // a sandboxed session would run its tools on this machine. Nothing is loaded
+    // before it. The entries are checked too: a fork or a copy carries the marker.
+    const buildFile = opts.sessionManager.getSessionFile();
+    if (
+      entriesCarrySandboxMarker(opts.sessionManager.getEntries()) ||
+      (buildFile !== undefined && this.isSandboxedSession(buildFile))
+    ) {
+      throw new Error(SANDBOX_HOST_REFUSAL);
+    }
     const settingsManager = SettingsManager.create(opts.cwd, this.agentDir);
     let limits = opts.limits;
     if (!limits) {

@@ -405,6 +405,13 @@
 								>Closed</span
 							>
 						{/if}
+						{#if session.sandboxed}
+							<span
+								class="mr-1 rounded border border-brand-cyan/40 px-1 text-[9px] tracking-wide text-brand-cyan uppercase"
+								title="Sandboxed: its commands run in a sandbox, not on this machine"
+								>Sandbox</span
+							>
+						{/if}
 						{label}
 					</div>
 					<div class="truncate text-xs text-brand-text-muted">

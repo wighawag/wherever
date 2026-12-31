@@ -115,6 +115,7 @@ List all active and archived sessions grouped by workspace directory.
   * `sessions.maxSessions` — keep only the N most recently modified sessions.
 
   Neither deletes anything, and neither makes a session unreachable: an excluded session still opens by path or by short ID, it just is not listed. The server prints a hint at startup when it lists more than 1,000 sessions with neither set.
+* **Sandboxed sessions (ADR 0031):** `sessions.sandboxDir` names a second folder of transcripts, written by a separate sandbox runner. They are listed beside the ordinary ones with `"sandboxed": true`. It must be outside pi's own sessions folder; the two limits above apply to each folder on its own.
 
 ### `GET /search`
 Full-text search over every past session, backed by the [memonaut](https://github.com/wighawag/memonaut) index (`~/.local/share/memonaut/index.db`), which the server opens READ-ONLY.

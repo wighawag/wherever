@@ -65,6 +65,8 @@ export interface FolderSessionInfo {
    */
   isWorking?: boolean;
   clientCount: number;
+  /** True for a sandboxed session (ADR 0031): its commands run in its sandbox, not on this machine. */
+  sandboxed?: boolean;
   /**
    * Absolute path of the parent session this one was forked from (from the
    * session header's `parentSession`), or undefined for a root session. Lets

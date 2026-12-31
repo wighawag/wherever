@@ -231,7 +231,7 @@ export type ServerMessage =
   // bash_sudo_cancel carrying the same promptId. `command` is the sudo command
   // line WITHOUT any password, safe to display.
   | { type: 'bash_sudo_prompt'; sessionId: string; promptId: string; command: string }
-  | { type: 'session_created'; sessionId: string; sessionFile: string; cwd: string; model: string; isStreaming?: boolean; readOnly?: boolean; contextUsage?: ContextUsageInfo | null; pending?: boolean; folderConflict?: boolean; folderMissing?: boolean; assistantRetired?: boolean; thinking?: ThinkingInfo | null }
+  | { type: 'session_created'; sessionId: string; sessionFile: string; cwd: string; model: string; isStreaming?: boolean; readOnly?: boolean; contextUsage?: ContextUsageInfo | null; pending?: boolean; folderConflict?: boolean; folderMissing?: boolean; assistantRetired?: boolean; sandboxed?: boolean; sandboxOffline?: boolean; thinking?: ThinkingInfo | null }
   // Sent after a `pending` session_created once the live agent has finished
   // building (createAgentSession). Until it arrives, the UI can render the
   // conversation (from message_history) but must keep the composer disabled:
@@ -375,6 +375,10 @@ export type ServerMessage =
   // right after the change. The load-time verdict rides on session_created
   // (`assistantRetired`). Never sent while the assistant is not active.
   | { type: 'assistant_retired'; sessionId: string; retired: boolean; readOnly: boolean }
+  // Server -> a viewer of a SANDBOXED session (ADR 0031): its runner went away
+  // (offline: the conversation stays readable, nothing can be sent) or came
+  // back. The live twin of session_created's `sandboxed` + `sandboxOffline`.
+  | { type: 'sandbox_state'; sessionId: string; offline: boolean; readOnly: boolean }
   // Server -> CLI bridge: the answer to a `cli_request` (ADR 0016).
   | { type: 'cli_response'; id: string; ok: true; result: unknown }
   | { type: 'cli_response'; id: string; ok: false; error: string }

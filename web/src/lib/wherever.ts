@@ -1439,6 +1439,10 @@ export const folderMissing = derived(piState, ($s) => $s.folderMissing);
 // folder but not the current one (the assistant was reset). HARD read-only: the
 // UI explains the reset and offers to open the current assistant session.
 export const assistantRetired = derived(piState, ($s) => $s.assistantRetired);
+// The active session is SANDBOXED (ADR 0031): its commands run in its sandbox,
+// not on this machine. `offline` while its runner is away (read-only until it
+// returns). null for an ordinary session.
+export const sandboxState = derived(piState, ($s) => $s.sandbox);
 // The restore of that folder: the server's path-keyed job (running, finished, or
 // not yet started) plus this client's own last request. Drives the restore panel
 // that replaces the composer. null when no folder-missing session is open.

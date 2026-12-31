@@ -72,6 +72,33 @@ afterEach(() => {
 });
 
 describe('scanDiskSessions', () => {
+  it('a scan of ANOTHER root evicts nothing of this one (sandboxed transcripts, ADR 0031)', async () => {
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), 'wherever-sandboxed-'));
+    try {
+      const gone = writeSession('--a--', 'one.jsonl', '/a', ['hi']);
+      writeSession('--a--', 'two.jsonl', '/a', ['hi']);
+      fs.mkdirSync(path.join(other, '--b--'));
+      fs.copyFileSync(gone, path.join(other, '--b--', 'sandboxed.jsonl'));
+
+      const both = async () => [
+        ...(await scanDiskSessions(root, wantAll, 'main')),
+        ...(await scanDiskSessions(other, wantAll, 'sandboxed')),
+      ];
+      expect(await both()).toHaveLength(3);
+      const reads = getSessionBodyReadCount();
+      // The regression: each root's pass dropped the other's cache, so EVERY
+      // listing re-read every transcript.
+      for (let i = 0; i < 3; i++) expect(await both()).toHaveLength(3);
+      expect(getSessionBodyReadCount()).toBe(reads);
+
+      // A deleted file still leaves its own root's listing.
+      fs.rmSync(gone);
+      expect(await both()).toHaveLength(2);
+    } finally {
+      fs.rmSync(other, { recursive: true, force: true });
+    }
+  });
+
   it('parses session files on a cold scan', async () => {
     writeSession('proj-a', 's1.jsonl', '/tmp/proj-a', ['hello there', 'hi back']);
 

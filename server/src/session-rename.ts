@@ -29,6 +29,7 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { SessionManager } from './pi-sdk.js';
 import type { SessionPool } from './session-pool.js';
+import { SANDBOX_RENAME_REFUSAL } from './sandbox-sessions.js';
 
 /** The capability a bridge extension advertises in `cli_register` when it handles `cli_rename`. */
 export const CLI_RENAME_CAPABILITY = 'cli_rename';
@@ -135,6 +136,10 @@ export class SessionRenamer {
       if (!fs.existsSync(tracked.sessionFile)) return { ok: false, status: 409, error: RENAME_REFUSALS.empty };
       return this.askBridge(tracked.cliWs as unknown as RenameBridgeSocket, name);
     }
+
+    // Its runner may hold the transcript in memory (between reconnects), so a
+    // write here could fork it. Only the runner renames a sandboxed session.
+    if (this.pool.isSandboxedSession(sessionFile)) return { ok: false, status: 409, error: SANDBOX_RENAME_REFUSAL };
 
     // On disk only. Synchronous from here to the append, so no load or register
     // can slip in between the checks above and the write.

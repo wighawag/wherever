@@ -267,6 +267,7 @@ const defaultState: WhereverState = {
 	folderConflict: null,
 	folderMissing: null,
 	assistantRetired: false,
+	sandbox: null,
 	restore: null,
 	isInterrupted: false,
 	notice: null,
@@ -1929,6 +1930,10 @@ export class WhereverClient {
           // anyway"); the UI offers to open the current assistant session.
           // Updated live by `assistant_retired` when the pointer moves.
           assistantRetired: msg.assistantRetired === true,
+          // A SANDBOXED session (ADR 0031): its commands run in its sandbox.
+          // `offline` = its runner is away, so it is readable but locked.
+          // Updated live by `sandbox_state`.
+          sandbox: msg.sandboxed ? {offline: msg.sandboxOffline === true} : null,
           // The restore panel's state belongs to the folder we are leaving; the
           // authoritative `folder_missing` frame below re-creates it for this
           // session (carrying any job already running for its path).
@@ -2058,6 +2063,7 @@ export class WhereverClient {
               agentPending: false,
               folderMissing: null,
               assistantRetired: false,
+              sandbox: null,
               restore: null,
               notice: null,
               sudoPrompt: null,
@@ -2115,6 +2121,23 @@ export class WhereverClient {
             assistantRetired: msg.retired === true,
             readOnly: msg.readOnly ?? s.readOnly,
             folderConflict: msg.retired === true ? null : s.folderConflict,
+          };
+        });
+        break;
+
+      case 'sandbox_state':
+        // The runner of the sandboxed session on screen went away or came back
+        // (ADR 0031). Offline: nothing is running any more and nothing can be
+        // sent; the server re-attaches us by itself when the runner returns, so
+        // there is nothing to retry. Ignore a frame for a session we left.
+        this.stateStore.update((s: WhereverState) => {
+          if (!s.sessionId || s.sessionId !== msg.sessionId) return s;
+          const offline = msg.offline === true;
+          return {
+            ...s,
+            sandbox: {offline},
+            readOnly: msg.readOnly ?? s.readOnly,
+            ...(offline ? {isStreaming: false, agentPending: false} : {}),
           };
         });
         break;
@@ -3190,6 +3213,7 @@ export class WhereverClient {
       // starting re-states its own (the server re-checks on every load).
       folderMissing: null,
       assistantRetired: false,
+      sandbox: null,
       restore: null,
       sessionError: null,
       loadingSession: true,
@@ -3273,6 +3297,7 @@ export class WhereverClient {
       folderConflict: null,
       folderMissing: null,
       assistantRetired: false,
+      sandbox: null,
       restore: null,
       sessionError: null,
       notice: null,
@@ -3323,6 +3348,7 @@ export class WhereverClient {
       // survive into it.
       folderMissing: null,
       assistantRetired: false,
+      sandbox: null,
       restore: null,
       sessionError: null,
       creatingSession: true,
@@ -3394,6 +3420,7 @@ export class WhereverClient {
       readOnly: false,
       folderMissing: null,
       assistantRetired: false,
+      sandbox: null,
       restore: null,
       notice: null,
       sudoPrompt: null,

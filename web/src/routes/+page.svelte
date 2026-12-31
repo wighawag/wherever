@@ -61,6 +61,7 @@
 		folderConflict,
 		folderMissing,
 		assistantRetired,
+		sandboxState,
 		continueFolderConflict,
 		isReadOnly,
 		activeSessionInfo,
@@ -443,6 +444,7 @@
 	let fConflict = $derived($folderConflict);
 	let fMissing = $derived($folderMissing);
 	let retired = $derived($assistantRetired);
+	let sandbox = $derived($sandboxState);
 	let readOnly = $derived($isReadOnly);
 	let sessionInfo = $derived($activeSessionInfo);
 	let appState = $derived($piState);
@@ -1499,7 +1501,16 @@
 								.filter(Boolean)
 								.join(' · ')}</span
 						>
-						{#if readOnly}
+						{#if sandbox}
+							<span
+								class="flex-shrink-0 {sandbox.offline
+									? 'text-yellow-400'
+									: 'text-brand-cyan'}"
+								title="Its commands run in a sandbox, not on this machine"
+								>· {sandbox.offline ? 'sandbox offline' : 'sandbox'}</span
+							>
+						{/if}
+						{#if readOnly && !sandbox?.offline}
 							<span class="flex-shrink-0 text-yellow-400">· read-only</span>
 						{/if}
 						{#if !connected}
@@ -1696,7 +1707,7 @@
 		     Once continued, the conflict banner has no button left, so a read-only
 		     that SURVIVED the continue (a hard sessions.readOnly folder, which the
 		     server refuses to lift) must still explain itself here. -->
-		{#if readOnly && !interrupted && !fMissing && !retired && !(fConflict?.active && !fConflict.continued)}
+		{#if readOnly && !interrupted && !fMissing && !retired && !sandbox?.offline && !(fConflict?.active && !fConflict.continued)}
 			<div
 				class="border border-yellow-500/30 bg-yellow-500/10 px-4 py-2 text-center text-sm text-yellow-400"
 			>
@@ -1728,6 +1739,16 @@
 			     deliberately no dismiss: unlike the folder conflict this is not a
 			     warning, it is the absence of the folder. -->
 			<RestorePanel />
+		{:else if sandbox?.offline && sessionInfo.sessionFile}
+			<!-- SANDBOX OFFLINE (ADR 0031): the runner that owns this session is
+			     away. The server never runs it here instead, and re-attaches us by
+			     itself when the runner returns, so there is nothing to press. -->
+			<div
+				class="border-t border-brand-border bg-brand-surface px-4 py-3 text-center text-xs text-brand-text-muted"
+			>
+				Sandbox offline. You can read this session, and it continues here when
+				its sandbox runner is back.
+			</div>
 		{:else if readOnly && sessionInfo.sessionFile}
 			<!-- No composer on a read-only session, so its ■ Stop lives here while
 			     the agent runs (the server accepts abort from a read-only client). -->

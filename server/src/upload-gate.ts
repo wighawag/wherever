@@ -23,6 +23,7 @@
  */
 
 import type { WhereverConfig } from './session-pool.js';
+import { SANDBOX_UPLOAD_REFUSAL } from './sandbox-sessions.js';
 
 /** Default for `uploads.maxBytes`: 1 GiB. Phone videos easily exceed the 100 MiB download cap. */
 export const DEFAULT_UPLOAD_MAX_BYTES = 1024 * 1024 * 1024;
@@ -35,11 +36,13 @@ export interface UploadGateClient {
   paintedSessionFile?: string;
   paintedSessionId?: string;
   paintedCwd?: string;
+  /** The painted session is sandboxed (ADR 0031): a file written here would not reach it. */
+  sandboxed?: boolean;
 }
 
 /** The parts of the session pool the gate reads. */
 export interface UploadGatePool {
-  getSession(sessionFileOrId: string): { sessionFile: string; cwd: string } | null;
+  getSession(sessionFileOrId: string): { sessionFile: string; cwd: string; sandboxed?: boolean } | null;
 }
 
 export type UploadGateVerdict = { ok: true; cwd: string } | { ok: false; reason: string };
@@ -56,16 +59,21 @@ export function gateUploadWrite(
   sessionId: string,
 ): UploadGateVerdict {
   let cwd: string | undefined;
+  let sandboxed = false;
   if (client.paintedSessionFile) {
     if (
       client.paintedCwd &&
       (sessionId === client.paintedSessionId || sessionId === client.paintedSessionFile)
     ) {
       cwd = client.paintedCwd;
+      sandboxed = client.sandboxed === true;
     }
   } else if (client.sessionId) {
     const tracked = pool.getSession(sessionId);
-    if (tracked && tracked.sessionFile === client.sessionId) cwd = tracked.cwd;
+    if (tracked && tracked.sessionFile === client.sessionId) {
+      cwd = tracked.cwd;
+      sandboxed = tracked.sandboxed === true;
+    }
   }
   if (cwd === undefined) {
     return {
@@ -73,6 +81,7 @@ export function gateUploadWrite(
       reason: 'This upload is not for the session this connection is on, so the file was not uploaded.',
     };
   }
+  if (sandboxed) return { ok: false, reason: SANDBOX_UPLOAD_REFUSAL };
   if (client.readOnly) {
     return { ok: false, reason: 'This session is read-only from here, so the file was not uploaded.' };
   }
@@ -88,6 +97,8 @@ export interface UploadFolderVerdicts {
   folderMissing: boolean;
   /** A restore job is materialising the cwd right now. */
   restoring: boolean;
+  /** A sandboxed session (ADR 0031): it cannot see files written on this machine. */
+  sandboxed?: boolean;
 }
 
 /**
@@ -115,6 +126,7 @@ export interface UploadFolderVerdicts {
  *   streams the whole transcript to find the window, which a write never needs.
  */
 export function gateUploadFolder(v: UploadFolderVerdicts): UploadGateVerdict {
+  if (v.sandboxed) return { ok: false, reason: SANDBOX_UPLOAD_REFUSAL };
   if (v.readOnly) {
     return { ok: false, reason: 'This session is read-only from here, so the file was not uploaded.' };
   }

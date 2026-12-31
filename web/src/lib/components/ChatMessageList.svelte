@@ -20,6 +20,7 @@
 		collapseLongReplies,
 		getConversationKnobs,
 		isReadOnly,
+		sandboxState,
 		downloadFileUrl,
 		toolImageSrc,
 		forkSession,
@@ -1815,11 +1816,13 @@
 								!!msg.entryId &&
 								!!sessionInfo.sessionId &&
 								!readOnly &&
+								!$sandboxState &&
 								msg.delivery === undefined &&
 								!$pendingSteering.includes(msg.content)}
 							<!-- Footer: the timestamp (always visible) and the per-message ACTION
 						     ROW: Copy and Raw / Rendered on a finished assistant reply, Fork
-						     (edit and resend) on a delivered user message. The row shows on
+						     (edit and resend) on a delivered user message (never on a
+						     sandboxed session: the fork would run outside its sandbox). The row shows on
 						     hover / keyboard focus on desktop and stays pinned open after a tap
 						     on the message (touch has no hover); hidden, it ignores taps on a
 						     coarse pointer so a tap never fires an action nobody could see. -->

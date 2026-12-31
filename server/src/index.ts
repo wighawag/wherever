@@ -52,6 +52,7 @@ import { RestoreJobRegistry, type RestoreJobSnapshot, type RestoreRequest } from
 import type { ClientMessage, ServerMessage, ToolImage } from './protocol.js';
 import { INITIAL_HISTORY_LIMIT, HISTORY_PAGE_SIZE } from './protocol.js';
 import { gateUploadFolder, gateUploadWrite, uploadMaxBytes, uploadTooLarge } from './upload-gate.js';
+import { SANDBOX_DOWNLOAD_REFUSAL, SANDBOX_OFFLINE_REFUSAL } from './sandbox-sessions.js';
 import { readAttachGrants } from './download-grants.js';
 import { DEFAULT_DOWNLOAD_MAX_BYTES } from './attach-file-tool.js';
 import { splitFrame, wantsFrameChunks, FRAME_CHUNK_CHARS } from './frame-chunks.js';
@@ -482,6 +483,14 @@ interface WSClient {
    * active.
    */
   assistantRetired?: boolean;
+  /** The painted session is SANDBOXED (ADR 0031). Set at the paint, cleared with it. */
+  sandboxed?: boolean;
+  /**
+   * The painted session is sandboxed and its runner is away, so this client is
+   * attached to nothing. A HARD read-only reason. Cleared when the runner
+   * registers again (which re-attaches the client), and with the painted session.
+   */
+  sandboxOffline?: boolean;
   // Stable identity supplied by the client on connect, carried across
   // reconnects. Used to retire this viewer's own superseded connection so a
   // dropped-and-reconnected client is never mistaken for a second viewer.
@@ -1383,6 +1392,8 @@ async function main(): Promise<void> {
     if (!assistantController) return;
     for (const c of clients.values()) {
       if (c.isCliBridge || !c.paintedSessionFile || !c.paintedCwd || !c.paintedSessionId) continue;
+      // Never the assistant's, whatever folder it is labelled with (ADR 0031).
+      if (c.sandboxed) continue;
       const retired = assistantController.isRetired(c.paintedSessionFile, c.paintedCwd);
       if (retired === (c.assistantRetired === true)) continue;
       c.assistantRetired = retired || undefined;
@@ -2199,6 +2210,25 @@ async function main(): Promise<void> {
   }
 
   sessionPool.onEvent = broadcastAgentEvent;
+  // The runner of a sandboxed session went away (ADR 0031): its viewers keep the
+  // conversation, detached and read-only, until it registers again.
+  sessionPool.onSandboxOffline = (sessionFile, sessionId) => {
+    for (const c of clients.values()) {
+      if (c.isCliBridge || c.sessionId !== sessionFile) continue;
+      if (c.paintedSessionFile === sessionFile) {
+        switchClientSession(c, null, sessionPool);
+        c.readOnly = true;
+        c.sandboxOffline = true;
+      } else {
+        // Still attached, but already opening or creating ANOTHER session: its
+        // read-only and folder-conflict state belong to that one, so only detach
+        // (the pool entry is gone). The client drops the frame unless it still
+        // shows the sandboxed session.
+        c.sessionId = null;
+      }
+      sendWS(c.ws, { type: 'sandbox_state', sessionId, offline: true, readOnly: true });
+    }
+  };
   // Not from `broadcastAgentEvent`: pi's subscribe callback calls it without a
   // try/catch, while `subscribeEvents` isolates a failing listener.
   sessionPool.subscribeEvents((file, event) => autoReopen.onEvent(file, event));
@@ -3585,6 +3615,7 @@ async function main(): Promise<void> {
           readOnly: meta.readOnly,
           folderMissing: meta.folderMissing,
           restoring: restoreJobs.get(meta.cwd)?.state === 'running',
+          sandboxed: meta.sandboxed,
         });
         if (!gate.ok) {
           refuseUpload(req, res, 403, gate.reason);
@@ -3710,6 +3741,12 @@ async function main(): Promise<void> {
       // Live OR on-disk: a session the server has not loaded still has a cwd
       // (its roots) and a transcript (its attach grants).
       const located = await sessionPool.locateSession(qSessionId);
+      // A path named in a sandboxed session is a path in its sandbox: serving the
+      // file of the same name from this machine would hand out the wrong one.
+      if (located && sessionPool.isSandboxedSession(located.sessionFile)) {
+        sendJSON(res, 403, { error: SANDBOX_DOWNLOAD_REFUSAL });
+        return;
+      }
       const cwd = located?.cwd;
 
       const roots = resolveDownloadRoots(config, cwd);
@@ -4277,6 +4314,8 @@ function clearPaintedSession(client: WSClient): void {
   client.paintedCwd = undefined;
   // The retired verdict describes the painted session, so it goes with it.
   client.assistantRetired = undefined;
+  client.sandboxed = undefined;
+  client.sandboxOffline = undefined;
 }
 
 /**
@@ -4313,6 +4352,8 @@ function folderHasOtherViewedSession(
         s.sessionFile !== mySessionFile &&
         s.cwd === cwd &&
         s.clients.size > 0 &&
+        // Works on its own copy in its sandbox, so it occupies no folder.
+        !(s.type === 'cli' && s.sandboxed) &&
         !isRetiredAssistantSession(assistant, s.sessionFile, s.cwd),
     );
 }
@@ -4339,7 +4380,8 @@ function resolveFolderConflictState(
 
   // A retired assistant session is not a party to a folder conflict at all: its
   // own (hard) verdict already says why it is read-only and what to open instead.
-  const active = c.assistantRetired !== true && folderHasOtherViewedSession(pool, mine.sessionFile, mine.cwd, assistant);
+  // Nor is a sandboxed one (ADR 0031): its folder is only a label here.
+  const active = c.assistantRetired !== true && c.sandboxed !== true && folderHasOtherViewedSession(pool, mine.sessionFile, mine.cwd, assistant);
   // NOTE: every conflict is now between DIFFERENT session files in one folder --
   // an observer gets its own new session (session_new) or loads its own
   // (session_load), never the occupant's file -- so the scan above sees them all.
@@ -4358,20 +4400,27 @@ function resolveFolderConflictState(
   return { cwd: mine.cwd, active };
 }
 
-// Read-only PRECEDENCE in one place. Of the four reasons a client can be
-// read-only, three are HARD and one is dismissible:
+// Read-only PRECEDENCE in one place. Of the five reasons a client can be
+// read-only, four are HARD and one is dismissible:
 //   - a configured `sessions.readOnly` folder: a policy rule, never lifted;
 //   - FOLDER MISSING: the working folder does not exist on this machine, so
 //     there is nothing to drive; lifted only by restoring it and RELOADING;
 //   - a RETIRED assistant session (ADR 0020): not the current pointer session
 //     in `assistantFolder`; writing would fork the assistant's conversation into
 //     a session nobody points at, so the remedy is opening the current one;
+//   - a SANDBOXED session whose runner is away (ADR 0031): nothing may run it
+//     here, so it waits for its runner;
 //   - a folder conflict: two live sessions in one folder, lifted by the user's
 //     "Continue anyway".
 // Every site that LIFTS read-only asks this first, so the dismissible reason can
 // never dismiss a hard one.
 function hasHardReadOnly(client: WSClient, pool: SessionPool, cwd: string): boolean {
-  return pool.isReadOnlyCwd(cwd) || client.folderMissingCwd !== undefined || client.assistantRetired === true;
+  return (
+    pool.isReadOnlyCwd(cwd) ||
+    client.folderMissingCwd !== undefined ||
+    client.assistantRetired === true ||
+    client.sandboxOffline === true
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -4651,6 +4700,54 @@ function sendQueueSnapshot(
   sendWS(client.ws, { type: 'queue_update', sessionId, steering });
 }
 
+/**
+ * A sandbox runner registered its session (again): bring back the viewers that
+ * were left on it while it was offline (ADR 0031). They are found by the session
+ * they PAINTED, since an offline client is attached to nothing. Returns them.
+ */
+async function reattachSandboxViewers(
+  tracked: { sessionFile: string; sessionId: string; cwd: string; model: string },
+  clients: Map<string, WSClient>,
+  pool: SessionPool,
+): Promise<Set<WSClient>> {
+  const back = new Set<WSClient>();
+  const waiting = () =>
+    Array.from(clients.values()).filter((c) => c.sandboxOffline === true && c.paintedSessionFile === tracked.sessionFile);
+  if (waiting().length === 0) return back;
+  // What the runner wrote while it was away from us.
+  const history = await pool.getDiskHistoryWindow(tracked.sessionFile, INITIAL_HISTORY_LIMIT).catch(() => null);
+  // Gone again during the read: they stay offline, the next register finds them.
+  if (!pool.getSession(tracked.sessionFile)) return back;
+  // Asked again: a viewer may have left meanwhile.
+  for (const c of waiting()) {
+    back.add(c);
+    pool.addClient(tracked.sessionFile, c.id);
+    switchClientSession(c, tracked.sessionFile, pool);
+    c.sandboxOffline = undefined;
+    c.readOnly = pool.isReadOnlyCwd(tracked.cwd);
+    sendWS(c.ws, { type: 'sandbox_state', sessionId: tracked.sessionId, offline: false, readOnly: c.readOnly });
+    if (history) {
+      sendWS(c.ws, {
+        type: 'message_history',
+        sessionId: tracked.sessionId,
+        messages: history.messages,
+        totalCount: history.totalCount,
+        offset: history.offset,
+      });
+    }
+    sendWS(c.ws, {
+      type: 'session_ready',
+      sessionId: tracked.sessionId,
+      sessionFile: tracked.sessionFile,
+      model: tracked.model,
+      isStreaming: pool.isStreaming(tracked.sessionFile),
+      contextUsage: pool.getContextUsage(tracked.sessionFile) ?? null,
+      thinking: pool.getThinking(tracked.sessionFile),
+    });
+  }
+  return back;
+}
+
 async function handleWSMessage(
   msg: ClientMessage,
   client: WSClient,
@@ -4750,6 +4847,9 @@ async function handleWSMessage(
         capabilities: Array.isArray(msg.capabilities) ? msg.capabilities : [],
       });
       if (result.error) {
+        // Refused over the sandbox rule: this connection owns no session, so its
+        // events must not reach the viewers of the one that does.
+        if (result.sandboxRefused) client.sessionId = null;
         sendWS(client.ws, { type: 'session_error', error: result.error });
       } else {
         console.log(`Registered CLI Bridge for session ${msg.sessionFile} at ${msg.cwd}`);
@@ -4782,8 +4882,15 @@ async function handleWSMessage(
           // the "11.3% / 1.0M" indicator in the initial payload instead of a
           // blank until the next turn. undefined -> omitted -> client keeps null.
           contextUsage: pool.getContextUsage(msg.sessionFile) ?? null,
+          ...(result.tracked.type === 'cli' && result.tracked.sandboxed ? { sandboxed: true } : {}),
         };
+        const reattached =
+          result.tracked.type === 'cli' && result.tracked.sandboxed
+            ? await reattachSandboxViewers(result.tracked, clients, pool)
+            : null;
         for (const c of clients.values()) {
+          // Already given everything below.
+          if (reattached?.has(c)) continue;
           if (c.sessionId === msg.sessionFile && !c.isCliBridge) {
             sendWS(c.ws, msgToWeb);
             // The terminal owns the thinking level now: hide the menu's picker
@@ -4838,6 +4945,14 @@ async function handleWSMessage(
       // The tool-twin ops also need the session's id and cwd (the origin they
       // stamp), read from the pool's entry for it.
       const tracked = client.isCliBridge && client.sessionId ? pool.getSession(client.sessionId) : null;
+      // These operations act on this machine (schedule a job, notify with files),
+      // which is what a sandboxed session must not do (ADR 0031).
+      if (tracked?.type === 'cli' && tracked.sandboxed) {
+        if (typeof msg.id === 'string') {
+          sendWS(client.ws, { type: 'cli_response', id: msg.id, ok: false, error: 'Not available to a sandboxed session.' });
+        }
+        return;
+      }
       const caller =
         client.isCliBridge && client.sessionId
           ? {
@@ -4898,11 +5013,17 @@ async function handleWSMessage(
       // A RETIRED assistant session (ADR 0020) is neither a party to a conflict
       // nor an occupant of one: it is hard read-only on its own account, and a
       // tab still viewing it must not lock the CURRENT session out.
-      const retired = isRetiredAssistantSession(assistantController, meta.sessionFile, meta.cwd);
+      const { sandboxed } = meta;
+      // Asked NOW for a sandboxed session (ADR 0031), not at the start of the
+      // read: its runner may have come or gone meanwhile, and nothing would
+      // correct a client painted with the old answer.
+      const resident = sandboxed ? pool.getSession(meta.sessionFile) !== null : meta.resident;
+      const sandboxOffline = sandboxed && !resident;
+      const retired = !sandboxed && isRetiredAssistantSession(assistantController, meta.sessionFile, meta.cwd);
       const conflict = pool.detectConflict(meta.sessionFile, meta.cwd, (s) =>
         isRetiredAssistantSession(assistantController, s.sessionFile, s.cwd),
       );
-      const folderConflict = !retired && conflict.conflict && !!conflict.otherSessionId;
+      const folderConflict = !retired && !sandboxed && conflict.conflict && !!conflict.otherSessionId;
 
       // This session's working folder is not usable as a working folder. TWO
       // things produce that, and they are one state because they have one
@@ -4918,8 +5039,8 @@ async function handleWSMessage(
       // The conversation is still READABLE either way -- reading never needed the
       // folder -- but the client is locked and, on the cold path below, no live
       // agent is built at all.
-      const restoreInFlight = restoreJobs.get(meta.cwd)?.state === 'running';
-      const reloadingNow = meta.resident && pool.isReloading(meta.sessionFile);
+      const restoreInFlight = !sandboxed && restoreJobs.get(meta.cwd)?.state === 'running';
+      const reloadingNow = resident && pool.isReloading(meta.sessionFile);
       const folderMissing = meta.folderMissing || restoreInFlight;
       client.folderMissingCwd = folderMissing ? meta.cwd : undefined;
 
@@ -4927,7 +5048,7 @@ async function handleWSMessage(
       // A missing folder forces it too (hard, see hasHardReadOnly), and so does a
       // retired assistant session. A folder conflict also starts the client
       // read-only until they continue.
-      const forcedReadOnly = meta.readOnly || folderMissing || retired || folderConflict;
+      const forcedReadOnly = meta.readOnly || folderMissing || retired || folderConflict || sandboxOffline;
       client.readOnly = forcedReadOnly;
       client.conflictObserver = folderConflict;
       client.assistantRetired = retired || undefined;
@@ -4936,6 +5057,8 @@ async function handleWSMessage(
       client.paintedSessionFile = meta.sessionFile;
       client.paintedSessionId = meta.sessionId;
       client.paintedCwd = meta.cwd;
+      client.sandboxed = sandboxed || undefined;
+      client.sandboxOffline = sandboxOffline || undefined;
 
       // Paint immediately. `pending` is true when the live agent is not resident
       // yet, so the client keeps the composer disabled (with a "preparing
@@ -4946,17 +5069,18 @@ async function handleWSMessage(
         sessionFile: meta.sessionFile,
         cwd: meta.cwd,
         model: meta.model,
-        isStreaming: meta.resident ? pool.isStreaming(meta.sessionFile) : false,
+        isStreaming: resident ? pool.isStreaming(meta.sessionFile) : false,
         readOnly: forcedReadOnly,
         folderConflict,
         folderMissing,
         ...(retired ? { assistantRetired: true } : {}),
-        contextUsage: meta.resident ? (pool.getContextUsage(meta.sessionFile) ?? null) : null,
-        thinking: meta.resident ? pool.getThinking(meta.sessionFile) : null,
+        ...(sandboxed ? { sandboxed: true, sandboxOffline } : {}),
+        contextUsage: resident ? (pool.getContextUsage(meta.sessionFile) ?? null) : null,
+        thinking: resident ? pool.getThinking(meta.sessionFile) : null,
         // A resident session mid-/reload has no usable agent yet: paint it as
         // pending; the reload's own session_ready (sent to every viewer, this
         // one included once attached below) ends it.
-        pending: !meta.resident || reloadingNow,
+        pending: (!resident && !sandboxOffline) || reloadingNow,
       });
       sendWS(client.ws, {
         type: 'message_history',
@@ -4987,8 +5111,17 @@ async function handleWSMessage(
         });
       }
 
+      // Sandboxed with its runner away: painted, locked, attached to nothing, and
+      // above all NOT built here. The runner's register brings the client back
+      // (reattachSandboxViewers).
+      if (sandboxOffline) {
+        switchClientSession(client, null, pool, onSessionsUpdated);
+        client.readOnly = true;
+        break;
+      }
+
       // Already resident (warm): attach immediately, no async build needed.
-      if (meta.resident) {
+      if (resident) {
         pool.addClient(meta.sessionFile, client.id);
         switchClientSession(client, meta.sessionFile, pool, onSessionsUpdated);
         client.readOnly = forcedReadOnly;
@@ -5097,6 +5230,13 @@ async function handleWSMessage(
     case 'history_load_more': {
       // Lazily fetch an older window of history for the client's active session.
       const targetFile = client.sessionId;
+      if (!targetFile && client.sandboxOffline && client.paintedSessionFile && client.paintedSessionId) {
+        // An offline sandboxed session is attached to nothing, but stays readable.
+        const sessionId = client.paintedSessionId;
+        const older = await pool.getDiskHistoryWindow(client.paintedSessionFile, HISTORY_PAGE_SIZE, msg.beforeOffset);
+        sendWS(client.ws, { type: 'message_history_prepend', sessionId, messages: older.messages, offset: older.offset });
+        break;
+      }
       if (!targetFile) return;
       const tracked = pool.getSession(targetFile);
       if (!tracked) return;
@@ -5211,6 +5351,10 @@ async function handleWSMessage(
       client.readOnly = retired || folderOccupied || pool.isReadOnlyCwd(result.tracked.cwd);
       client.conflictObserver = folderOccupied;
       client.assistantRetired = retired || undefined;
+      // The session we came from may have been sandboxed and gone offline DURING
+      // the create (onSandboxOffline), which must not lock this one.
+      client.sandboxed = undefined;
+      client.sandboxOffline = undefined;
       client.paintedSessionFile = result.tracked.sessionFile;
       client.paintedSessionId = result.tracked.sessionId;
       client.paintedCwd = result.tracked.cwd;
@@ -5430,6 +5574,10 @@ async function handleWSMessage(
             : `This session's working folder does not exist on this machine (${client.folderMissingCwd}), ` +
               'so the message was not delivered. Restore the folder, then reload the session.',
         });
+        return;
+      }
+      if (client.sandboxOffline) {
+        sendWS(client.ws, { type: 'session_error', sessionId: msg.sessionId, error: SANDBOX_OFFLINE_REFUSAL });
         return;
       }
       if (!client.sessionId) return;

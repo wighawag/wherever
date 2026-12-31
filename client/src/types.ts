@@ -270,6 +270,11 @@ export interface WhereverState {
 	// the reset and offers to open the current assistant session. Set from
 	// session_created's `assistantRetired` and live from `assistant_retired`.
 	assistantRetired: boolean;
+	// Non-null when the active session is SANDBOXED (ADR 0031): its commands run
+	// in its sandbox, not on the server's machine. `offline` while its runner is
+	// away: readable, `readOnly`, HARD, and lifted by the server when the runner
+	// returns. Set from session_created and live from `sandbox_state`.
+	sandbox: {offline: boolean} | null;
 	// The restore of the active session's missing folder: the server's job for
 	// that path (running, finished or not yet started) plus this client's own last
 	// request. Non-null exactly while a folder-missing session is open, so the
