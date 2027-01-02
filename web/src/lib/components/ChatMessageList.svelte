@@ -21,7 +21,7 @@
 		getConversationKnobs,
 		isReadOnly,
 		sandboxState,
-		widgetVerdict,
+		widgetPermission,
 		downloadFileUrl,
 		toolImageSrc,
 		forkSession,
@@ -601,11 +601,6 @@
 			? widgetCalls($messages, sessionInfo.sessionId ?? '')
 			: noWidgets,
 	);
-	let widgetPermission = $derived(
-		$widgetVerdict.sessionId === sessionInfo.sessionId
-			? $widgetVerdict.permission
-			: 'wait',
-	);
 
 	/** The user is in a widget: what they just tapped must not move away. Until
 	 * they scroll back to the end themselves: a frame keeps the focus. */
@@ -801,9 +796,11 @@
 			</div>
 		</div>
 	{:else if !sessionInfo.sessionFile}
-		<div class="flex flex-1 items-center justify-center p-6">
+		<!-- m-auto and not items-center: higher than the screen, its top can be
+		     scrolled to. -->
+		<div class="flex min-h-0 flex-1 overflow-y-auto p-6">
 			<div
-				class="w-full max-w-md rounded-lg border border-brand-border bg-brand-surface/40 p-6 text-brand-text"
+				class="m-auto w-full max-w-md rounded-lg border border-brand-border bg-brand-surface/40 p-6 text-brand-text"
 			>
 				<div class="mb-5 text-center">
 					<div class="mb-3 flex justify-center">
@@ -1220,7 +1217,7 @@
 									isStreaming={!!msg.isStreaming}
 									isError={!!msg.isError}
 									output={msg.toolOutput ?? ''}
-									permission={widgetPermission}
+									permission={$widgetPermission}
 									sessionFile={sessionInfo.sessionFile ?? ''}
 									scroller={messageList}
 									onresized={onWidgetResized}

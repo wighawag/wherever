@@ -171,9 +171,16 @@ const isUnderName = (el, v) => {
 		if (same(o[name])) return true;
 		named = true;
 	}
-	return v === true ? el.hasAttribute('value') && known.includes(JSON.stringify(el.value)) : v === false && !named;
+	return !named && (v === true ? el.hasAttribute('value') && known.includes(JSON.stringify(el.value)) : v === false);
 };
-let keeping = 0;
+/* A slider does this at each picture, and the page stops a widget that says too
+   much. Only a long draft can be that, and then it may wait a little. */
+let keeping = 0, keptAt = -1000;
+const keepSoon = () => {
+	if (sent.length < 5000 || performance.now() - keptAt >= 100) keep();
+	else keeping ||= setTimeout(() => { keeping = 0; keep(); }, 100);
+};
+addEventListener('pagehide', () => { if (keeping) keep(); });
 const markSaved = () => {
 	of = digest(known);
 	savedInClick = true;
@@ -183,8 +190,7 @@ const markSaved = () => {
 		const inText = text && (known.includes(JSON.stringify(v)) || (k === changed && known.includes(JSON.stringify(text).slice(1, -1))));
 		if (inText || (!text && k === changed) || isUnderName(el, v)) marked[k] = true;
 	}
-	/* A slider that saves as it moves does this at each picture, and the page
-	   stops a widget that says too much. */
+	/* Not now: the change that caused this is heard after it. */
 	keeping ||= setTimeout(() => { keeping = 0; keep(); }, 100);
 };
 addEventListener('click', e => { if (e.isTrusted) { changed = undefined; clicked = e.target; savedInClick = false; } }, true);
@@ -196,6 +202,7 @@ const keep = () => {
 	const now = draft();
 	if (now === sent || now.length > ${MAX_DRAFT}) return;
 	sent = now;
+	keptAt = performance.now();
 	post('draft', now);
 };
 const giveBack = () => { while (giveBackSome()); };
@@ -231,7 +238,8 @@ const touched = e => {
 		/* A checkbox: the widget hears the click before we hear the change. */
 		if (typeof now === 'boolean' && clicked === el && savedInClick) marked[k] = true;
 	}
-	keep();
+	if (e.type === 'change') keep();
+	else keepSoon();
 };
 addEventListener('input', touched, true);
 addEventListener('change', touched, true);

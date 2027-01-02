@@ -170,6 +170,15 @@ describe('shipmates inbox and presence on the web', () => {
     expect(adopted?.startedBy).toBeUndefined();
     expect(adopted?.yourTurn?.preview).toBe('On it. Which branch?');
 
+    // Widgets on, with one of each pinned to home (widget-pins.ts).
+    const configDir = path.join(path.dirname(h.agentDir), 'wherever-config');
+    fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify({ widgets: { enabled: true } }));
+    const pins = [owner.sessionFile, child!.path].map((sessionFile) => ({ scope: 'home', sessionFile, sessionId: 'x', cwd: '/x', name: 'W', html: 'x', at: 1 }));
+    fs.writeFileSync(path.join(configDir, 'widget-pins.json'), JSON.stringify({ version: 1, pins }));
+    const dashboard = await h.connect();
+    const gone = () => (dashboard.messages.filter((m) => m.type === 'widget_pins').at(-1) as any)?.pins.map((p: any) => !!p.gone);
+    await expect.poll(gone).toEqual([false, false]);
+
     // Deleting the owner hides it AND its child, as one batch; the transcripts stay.
     const del = await fetch(`http://127.0.0.1:${h.port}/session/delete`, { method: 'POST', body: JSON.stringify({ sessionFile: owner.sessionFile }) });
     const body = (await del.json()) as { status: string; cascade?: { batch: string; sessions: string[] } };
@@ -182,12 +191,15 @@ describe('shipmates inbox and presence on the web', () => {
     const withUndo = (await web.waitFor((m) => m.type === 'shipmates_update' && (m as any).archives?.length === 1, 15_000)) as any;
     expect(withUndo.archives[0]).toMatchObject({ batch: body.cascade!.batch, root: owner.sessionFile });
 
+    await expect.poll(gone, { timeout: 5000 }).toEqual([true, true]);
+
     // Undo brings both back.
     web.send({ type: 'shipmates_undo_delete', batch: body.cascade!.batch });
     expect(await web.waitForType('shipmates_undo_result')).toMatchObject({ batch: body.cascade!.batch, ok: true });
     const restored = (await list()).map((s) => s.path);
     expect(restored).toContain(owner.sessionFile);
     expect(restored).toContain(child!.path);
+    await expect.poll(gone, { timeout: 5000 }).toEqual([false, false]);
   }, 120_000);
 
   it("an answer from the web inbox wakes a session that declared it waits for the human (shipmates D37)", async () => {

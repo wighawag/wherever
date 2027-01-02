@@ -43,6 +43,7 @@ import {
 } from './core/instant-resume';
 import {clearDevice} from './widgets/device-store';
 import {WidgetStates} from './widgets/widget-states';
+import {forgetWidgetPins, widgetPins} from './widgets/widget-pins';
 import {NO_VERDICT, nextVerdict} from './widgets/widget-permission';
 import {
 	setCurrentSession,
@@ -57,7 +58,7 @@ import {
 	applyAssistantPointer,
 	applyShipmatesUpdate,
 	quotaStore,
-	requestWidgetState,
+	requestWidgets,
 	shipmatesStore,
 	widgetsEnabledStore,
 } from './session-store';
@@ -667,7 +668,10 @@ export function flushConversationCache() {
 }
 
 /** What widgets saved, on the server (widgets/widget-states.ts). */
-export const widgetStates = new WidgetStates(requestWidgetState, getBaseUrl);
+export const widgetStates = new WidgetStates(
+	(query, body) => requestWidgets('widget-state', query, body),
+	getBaseUrl,
+);
 
 /**
  * Both Disconnect actions (and ONLY those): wipe the cache. Never called from
@@ -676,6 +680,7 @@ export const widgetStates = new WidgetStates(requestWidgetState, getBaseUrl);
 export function clearConversationCache() {
 	void clearCacheOnDisconnect(conversationCache, cacheWrites);
 	widgetStates.forget();
+	forgetWidgetPins();
 	clearDevice();
 }
 
@@ -1004,6 +1009,13 @@ client.onMessage((msg) => {
 
 		case 'widget_state':
 			widgetStates.changed(msg);
+			break;
+
+		case 'widget_pins':
+			widgetPins.set({
+				pins: msg.pins,
+				...(msg.error !== undefined ? {error: msg.error} : {}),
+			});
 			break;
 
 		case 'quota_update':
@@ -1462,6 +1474,10 @@ export const sandboxState = derived(piState, ($s) => $s.sandbox);
 // and not derived, since it must see every state (widgets/widget-permission.ts).
 export const widgetVerdict = writable(NO_VERDICT);
 piState.subscribe(($s) => widgetVerdict.update((v) => nextVerdict(v, $s)));
+/** The same, as an answer about the session on screen. */
+export const widgetPermission = derived([widgetVerdict, piState], ([$v, $s]) =>
+	$v.sessionId === $s.sessionId ? $v.permission : 'wait',
+);
 // The restore of that folder: the server's path-keyed job (running, finished, or
 // not yet started) plus this client's own last request. Drives the restore panel
 // that replaces the composer. null when no folder-missing session is open.

@@ -173,8 +173,9 @@ describe.each(NAMES)('widgets in the chat, in %s', (name) => {
       await expect.poll(() => page.getByText('fine').first().evaluate((e) => e.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
       for (const b of await card(page).getByRole('button').all()) {
         const box = (await b.boundingBox())!;
-        expect(box.height).toBeGreaterThanOrEqual(44);
-        expect(box.width).toBeGreaterThanOrEqual(44);
+        // Firefox counts in fractions of a pixel.
+        expect(box.height).toBeGreaterThan(43.9);
+        expect(box.width).toBeGreaterThan(43.9);
         expect(box.x + box.width).toBeLessThanOrEqual(screen.width);
       }
 
@@ -511,6 +512,22 @@ describe.each(NAMES)('widgets in the chat, in %s', (name) => {
       expect((await saved()).state).toBe('{"later":"new"}');
     });
 
+    it('gives back a choice that was not saved, though its value is in the state for something else', async () => {
+      const html = `<input type=radio name=size value=S><input type=radio name=size value=M><button>Other</button>${script("document.querySelector('button').onclick = () => { Object.assign(pi.state, {size: 'S', sizes: ['S', 'M']}); pi.save(); }")}`;
+      await start();
+      const { id, file } = session([{ name: 'Size', html }]);
+      const page = await open(id);
+      const f = frame(page, 'Size');
+      await focus(f.locator('[value=M]'));
+      await f.getByRole('button').click();
+      await sleep(1000);
+      await page.goto('about:blank');
+      const save = { sessionFile: file, name: 'Size', state: '{"size":"S","n":1}', base: 1, ageMs: 0, by: 'desktop' };
+      expect((await fetch(`http://127.0.0.1:${harness.port}/sessions/widget-state`, { method: 'POST', body: JSON.stringify(save) })).status).toBe(200);
+      const again = await open(id);
+      await expect.poll(() => frame(again, 'Size').locator('[value=M]').isChecked().catch(() => false), { timeout: 15_000 }).toBe(true);
+    });
+
     it('keeps a save made offline through a reload, and gives it to the next version', async () => {
       await start();
       const { id } = session([{ name: 'List', html: LIST }]);
@@ -580,8 +597,9 @@ describe.each(NAMES)('widgets in the chat, in %s', (name) => {
       for (const b of await bar.getByRole('button').all()) {
         await expect.poll(async () => (await b.boundingBox())!.y + (await b.boundingBox())!.height).toBeLessThanOrEqual(screen.height);
         const box = (await b.boundingBox())!;
-        expect(box.height).toBeGreaterThanOrEqual(44);
-        expect(box.width).toBeGreaterThanOrEqual(44);
+        // Firefox counts in fractions of a pixel.
+        expect(box.height).toBeGreaterThan(43.9);
+        expect(box.width).toBeGreaterThan(43.9);
         expect(box.x + box.width).toBeLessThanOrEqual(screen.width);
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -708,13 +726,16 @@ describe.each(NAMES)('widgets in the chat, in %s', (name) => {
 
     it('says little enough while a slider that saves is dragged', async () => {
       await start(SCREENS[2]);
-      const { id } = session([{ name: 'Slider', html: `<input id=r type=range max=1000 style="width:600px" oninput="pi.state.r = +r.value; pi.save(); this.dataset.n = +(this.dataset.n || 0) + 1">` }]);
+      const { id } = session([{ name: 'Slider', html: `<textarea id=t></textarea><input id=r type=range max=1000 style="width:600px" oninput="pi.state.r = +r.value; pi.save(); this.dataset.n = +(this.dataset.n || 0) + 1">` }]);
       const page = await open(id);
       const slider = frame(page, 'Slider').locator('#r');
+      // A long message counts for more, and the draft has all fields.
+      await frame(page, 'Slider').locator('#t').fill('long '.repeat(20_000));
+      await sleep(1200);
       const box = (await slider.boundingBox())!;
       await page.evaluate(() => {
         (window as any).said = 0;
-        addEventListener('message', () => (window as any).said++);
+        addEventListener('message', (e) => ((window as any).said += 1 + (e.data.value ?? '').length / 20_000));
       });
       await page.mouse.move(box.x + 20, box.y + box.height / 2);
       await page.mouse.down();
@@ -724,7 +745,7 @@ describe.each(NAMES)('widgets in the chat, in %s', (name) => {
       expect(events).toBeGreaterThan(20);
       // One for each, and the few that go by time. The limit is 300 a second.
       const seconds = 1 + events / 60;
-      expect(await page.evaluate(() => (window as any).said)).toBeLessThan(events * 1.2 + 25 * seconds);
+      expect(await page.evaluate(() => (window as any).said)).toBeLessThan(events * 1.2 + 90 * seconds);
       expect(await card(page, 'running').count()).toBe(1);
     });
 

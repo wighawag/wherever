@@ -188,12 +188,26 @@ const offers =
 	typeof BroadcastChannel === 'undefined'
 		? undefined
 		: new BroadcastChannel('wherever-widget-offers');
-/** Tell the other tabs that the user sent or discarded it. */
-export const offerDone = (offer: Offer) => offers?.postMessage(offer);
+const offerListeners = new Set<(offer: Offer) => void>();
+/** The user sent or discarded it. Every card of it is told, in other tabs too. */
+export function offerDone(offer: Offer): void {
+	// It may have offered something else since.
+	void widgetOffers.get(offer.key).then((kept) => {
+		if (kept && kept.text !== offer.text) return;
+		widgetOffers.delete(offer.key);
+		void widgetOffers.flush();
+	});
+	offers?.postMessage(offer);
+	offerListeners.forEach((l) => l(offer));
+}
 export function onOfferDone(listener: (offer: Offer) => void): () => void {
 	const hear = (e: MessageEvent) => listener(e.data as Offer);
 	offers?.addEventListener('message', hear);
-	return () => offers?.removeEventListener('message', hear);
+	offerListeners.add(listener);
+	return () => {
+		offers?.removeEventListener('message', hear);
+		offerListeners.delete(listener);
+	};
 }
 
 /** What widgets saved and the server does not have yet (widget-states.ts). */

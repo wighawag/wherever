@@ -73,6 +73,20 @@ function cutOffResult(
 	return results[call - first];
 }
 
+/** A pinned widget, as the same widget it is in its chat. */
+export function pinnedCall(
+	pin: {sessionId: string; name: string},
+	html: string,
+): WidgetCall {
+	return identify(pin.sessionId, {name: pin.name, html, version: hash(html)});
+}
+
+function identify(sessionId: string, p: Parsed): WidgetCall {
+	const runKey = JSON.stringify([sessionId, p.name, p.version]);
+	const draftKey = JSON.stringify([sessionId, p.name]);
+	return {...p, listKey: runKey, runKey, draftKey, newest: true};
+}
+
 /** The widgets among `messages`, by message id. */
 export function widgetCalls(
 	messages: readonly ChatMessage[],
@@ -93,8 +107,8 @@ export function widgetCalls(
 		}
 		const p = parse(msg);
 		if (!p) continue;
-		const draftKey = JSON.stringify([sessionId, p.name]);
-		const runKey = JSON.stringify([sessionId, p.name, p.version]);
+		const call = identify(sessionId, p);
+		const {runKey} = call;
 		const copy = (copies.get(runKey) ?? 0) + 1;
 		copies.set(runKey, copy);
 		// One that is still being checked, or was refused, replaces nothing.
@@ -102,10 +116,8 @@ export function widgetCalls(
 		const newest = real && !shown.has(p.name);
 		if (real) shown.add(p.name);
 		calls.set(msg.id, {
-			...p,
+			...call,
 			listKey: `widget:${runKey}:${copy}`,
-			runKey,
-			draftKey,
 			newest,
 		});
 	}

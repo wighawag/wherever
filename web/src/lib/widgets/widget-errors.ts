@@ -10,6 +10,10 @@ export function cleanError(text: string): string {
 		.slice(0, MAX_ERROR);
 }
 
+export function refreshRequest(name: string): string {
+	return `Show the widget ${JSON.stringify(cleanError(name))} again with current data: call show_widget with the same name.`;
+}
+
 export function fixRequest(name: string, errors: readonly string[]): string {
 	return [
 		`The widget ${JSON.stringify(cleanError(name))} shows ${errors.length > 1 ? 'these errors' : 'this error'}. Please fix it.`,

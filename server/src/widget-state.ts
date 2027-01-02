@@ -126,11 +126,31 @@ export function saveWidgetState(save: WidgetSave, now = Date.now()): { saved: bo
   return { saved: true, current };
 }
 
-/** The session was deleted. Best effort: that must not fail because of this. */
-export function forgetWidgetStates(sessionFile: string): void {
+/** The session was deleted. Best effort: that must not fail because of this.
+ * `except`: widgets that are still on the start screen (widget-pins.ts). */
+export function forgetWidgetStates(sessionFile: string, except: string[] = []): void {
+  const dir = sessionDir(sessionFile);
+  const kept = new Set(except.map((name) => path.basename(widgetStatePath(sessionFile, name))));
   try {
-    fs.rmSync(sessionDir(sessionFile), { recursive: true, force: true });
+    for (const file of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+      if (!kept.has(file)) fs.rmSync(path.join(dir, file), { force: true });
+    }
+    removeIfEmpty(dir);
   } catch (err) {
     console.error('[wherever] could not delete what the widgets of a session saved:', (err as Error).message);
   }
+}
+
+/** One widget of a deleted session, no longer pinned either. */
+export function forgetWidgetState(sessionFile: string, name: string): void {
+  try {
+    fs.rmSync(widgetStatePath(sessionFile, name), { force: true });
+    removeIfEmpty(sessionDir(sessionFile));
+  } catch (err) {
+    console.error('[wherever] could not delete what a widget saved:', (err as Error).message);
+  }
+}
+
+function removeIfEmpty(dir: string): void {
+  if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
 }
