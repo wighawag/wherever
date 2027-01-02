@@ -1143,16 +1143,17 @@ export const widgetsEnabledStore = writable(
 		!!document.querySelector?.(`meta[name="${PAGE_MARK}"]`),
 );
 
-/** GET with a query, else POST: what widgets saved (server widget-state.ts).
- * Rejects only when the server was not reached. */
-export async function requestWidgetState(
+/** GET with a query, else POST: what widgets saved (server widget-state.ts), and
+ * the pinned ones (widget-pins.ts). Rejects only when the server was not reached. */
+export async function requestWidgets(
+	route: 'widget-state' | 'widget-pins',
 	query: Record<string, string> | null,
 	body: object | null,
 ): Promise<{status: number; body: any}> {
 	const params = new URLSearchParams(query ?? {});
 	const token = getToken();
 	if (token) params.set('token', token);
-	const res = await fetch(`${getBaseUrl()}/sessions/widget-state?${params}`, {
+	const res = await fetch(`${getBaseUrl()}/sessions/${route}?${params}`, {
 		...(body && {
 			method: 'POST',
 			headers: {'Content-Type': 'application/json'},

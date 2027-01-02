@@ -52,7 +52,8 @@ import { RestoreJobRegistry, type RestoreJobSnapshot, type RestoreRequest } from
 import type { ClientMessage, ServerMessage, ToolImage } from './protocol.js';
 import { INITIAL_HISTORY_LIMIT, HISTORY_PAGE_SIZE } from './protocol.js';
 import { WIDGET_PAGE_RULE, markWidgetPage } from './widget-page-rule.js';
-import { forgetWidgetStates, readWidgetState, saveWidgetState, validateWidgetName, validateWidgetSave } from './widget-state.js';
+import { readWidgetState, saveWidgetState, validateWidgetName, validateWidgetSave } from './widget-state.js';
+import { WidgetPins } from './widget-pins.js';
 import { gateUploadFolder, gateUploadWrite, uploadMaxBytes, uploadTooLarge } from './upload-gate.js';
 import { SANDBOX_DOWNLOAD_REFUSAL, SANDBOX_OFFLINE_REFUSAL } from './sandbox-sessions.js';
 import { readAttachGrants } from './download-grants.js';
@@ -1725,6 +1726,17 @@ async function main(): Promise<void> {
       })
     : null;
   quota?.start();
+  const widgetPins = new WidgetPins({
+    isSandboxed: (file) => sessionPool.isSandboxedSession(file),
+    isArchived: (file) => shipmates.isArchived(file),
+    onChange: () => {
+      if (!widgetsEnabled()) return;
+      const frame = widgetPinsFrame(() => widgetPins.listForAll());
+      for (const c of clients.values()) {
+        if (!c.isCliBridge) sendWS(c.ws, frame);
+      }
+    },
+  });
   // Transcripts of a cascaded delete go only once shipmates says the undo window
   // passed (D24): checked once shipmates is open, then hourly.
   const purgeShipmatesDeletes = () => {
@@ -1733,7 +1745,7 @@ async function main(): Promise<void> {
       if (tracked) void sessionPool.destroySession(tracked.sessionFile, 'deleted');
       if (sessionPool.isSessionFile(file) && fs.existsSync(file)) fs.unlinkSync(file);
       forgetStar(file);
-      forgetWidgetStates(file);
+      widgetPins.forgetSession(file);
       forgetClosed(file);
       yourTurn.forget(file);
       waitingDismissedStore.forget([file]);
@@ -1957,6 +1969,7 @@ async function main(): Promise<void> {
       sendWS(c.ws, updateMsg);
     }
     broadcastFolderConflicts();
+    if (widgetsEnabled()) widgetPins.sessionsChanged();
   }
 
   function broadcastSessionsUpdated(): void {
@@ -1984,6 +1997,15 @@ async function main(): Promise<void> {
     // server's authority rather than inferring it from `active`.
     for (const c of clients.values()) {
       sendFolderConflict(c, sessionPool, assistantController);
+    }
+  }
+
+  function widgetPinsFrame(pins = () => widgetPins.listForNew()): ServerMessage {
+    try {
+      return { type: 'widget_pins', pins: pins() };
+    } catch (err) {
+      console.error('[wherever]', (err as Error).message);
+      return { type: 'widget_pins', pins: [], error: (err as Error).message };
     }
   }
 
@@ -2241,6 +2263,11 @@ async function main(): Promise<void> {
       sendWS(c.ws, { type: 'sandbox_state', sessionId, offline: true, readOnly: true });
     }
   };
+  // A pinned widget follows its newest version, whoever is looking.
+  sessionPool.subscribeEvents((file, event) => {
+    // Asked last: it reads the config, and this hears every word an agent writes.
+    if (WidgetPins.isAbout(event) && widgetsEnabled()) widgetPins.onEvent(file, event);
+  });
   // Not from `broadcastAgentEvent`: pi's subscribe callback calls it without a
   // try/catch, while `subscribeEvents` isolates a failing listener.
   sessionPool.subscribeEvents((file, event) => autoReopen.onEvent(file, event));
@@ -2458,8 +2485,9 @@ async function main(): Promise<void> {
           sendJSON(res, 200, { state, rev });
           return;
         }
-        // Deleted meanwhile, with the widget still open on another device.
-        if (!fs.existsSync(sessionFile)) {
+        // Deleted meanwhile, with the widget still open on another device. One on
+        // the start screen outlives its session, and so does what it saves.
+        if (!fs.existsSync(sessionFile) && !widgetPins.isOnHome(sessionFile, input.name)) {
           sendJSON(res, 404, { error: 'This session does not exist any more' });
           return;
         }
@@ -2473,6 +2501,49 @@ async function main(): Promise<void> {
         sendJSON(res, saved ? 200 : 409, saved ? { rev: current.rev } : { state: current.state, rev: current.rev });
       } catch (err) {
         console.error('[wherever] widget state:', (err as Error).message);
+        sendJSON(res, 500, { error: (err as Error).message });
+      }
+      return;
+    }
+
+    // --- Pinned widgets (widget-pins.ts) --------------------------------------
+    // The list itself is the `widget_pins` frame. GET gives the HTML of one; POST
+    // pins one, moves its pin, or unpins it (`scope: null`).
+    if (pathname === '/sessions/widget-pins' && widgetsEnabled() && (req.method === 'GET' || req.method === 'POST')) {
+      let input: any;
+      try {
+        input = req.method === 'GET' ? Object.fromEntries(url.searchParams) : JSON.parse((await readBody(req)) || '{}');
+      } catch {
+        input = null;
+      }
+      const invalid =
+        !input || typeof input !== 'object'
+          ? 'Invalid request'
+          : (validateWidgetName(input.name) ??
+            (typeof input.sessionFile !== 'string' || !sessionPool.isSessionFile(path.resolve(input.sessionFile))
+              ? 'Invalid session file: not a session in the sessions directory'
+              : req.method === 'POST' && ![null, 'session', 'home'].includes(input.scope)
+                ? 'scope must be "session", "home" or null'
+                : null));
+      if (invalid) {
+        sendJSON(res, 400, { error: invalid });
+        return;
+      }
+      const { sessionFile, name, scope } = input;
+      try {
+        if (req.method === 'GET') {
+          const html = widgetPins.html(sessionFile, name);
+          sendJSON(res, html === null ? 404 : 200, html === null ? { error: 'This widget is not pinned any more' } : { html });
+          return;
+        }
+        if (scope === null && !widgetPins.unpin(sessionFile, name, input.lastCopy === true)) {
+          // The page did not know that the session is gone, so it has not asked.
+          sendJSON(res, 409, { error: 'Its session is deleted, so this is the last copy.', lastCopy: true });
+          return;
+        }
+        if (scope !== null) await widgetPins.pin(sessionFile, name, scope);
+        sendJSON(res, 200, { ok: true });
+      } catch (err) {
         sendJSON(res, 500, { error: (err as Error).message });
       }
       return;
@@ -3587,7 +3658,7 @@ async function main(): Promise<void> {
         }
         // What is kept beside a deleted session would otherwise linger forever.
         forgetStar(resolved);
-        forgetWidgetStates(resolved);
+        widgetPins.forgetSession(resolved);
         forgetClosed(resolved);
         yourTurn.forget(resolved);
         waitingDismissedStore.forget([resolved]);
@@ -4134,6 +4205,7 @@ async function main(): Promise<void> {
     // further `shipmates_update` frames. A CLI bridge ignores it (unknown frame).
     sendWS(ws, { type: 'shipmates_update', ...shipmates.snapshot() });
     if (quota) sendWS(ws, { type: 'quota_update', ...quota.snapshot() });
+    if (widgetsEnabled()) sendWS(ws, widgetPinsFrame());
 
     ws.on('message', async (data, isBinary) => {
       // Binary frames are upload chunks (`upload.v1`), routed BEFORE any
@@ -4165,6 +4237,10 @@ async function main(): Promise<void> {
 
       try {
         await handleWSMessage(msg, client, sessionPool, clients, broadcastToSession, broadcastSessionsUpdated, assistantController, cliRequests, onClientTimezone, shipmates, sessionRenamer);
+        if (msg.type === 'session_load' && client.paintedSessionFile && widgetsEnabled()) {
+          const file = client.paintedSessionFile;
+          void widgetPins.catchUp(file).catch((err) => console.error('[wherever] widget pins:', (err as Error).message));
+        }
       } catch (err) {
         console.error('WS message processing error:', err);
         const errorText = (err as Error).message || 'An error occurred';

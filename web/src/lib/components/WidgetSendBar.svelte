@@ -7,10 +7,13 @@
 
 	let {
 		text,
+		elsewhere,
 		onsend,
 		ondiscard,
 	}: {
 		text: string;
+		/** Its session is not the open one: it is opened first, unless it is gone. */
+		elsewhere?: 'there' | 'gone';
 		onsend: () => void;
 		ondiscard: () => void;
 	} = $props();
@@ -77,10 +80,17 @@
 		cut = box.scrollHeight > box.clientHeight + 1;
 	});
 
+	const never = $derived(
+		elsewhere === 'gone'
+			? 'The session of this widget is deleted, so this cannot be sent.'
+			: !elsewhere && $isReadOnly
+				? 'This session is read-only here, so this cannot be sent.'
+				: '',
+	);
 	const why = $derived(
 		!$isConnected
 			? 'Not connected'
-			: $isAgentPending
+			: !elsewhere && $isAgentPending
 				? 'Starting the agent'
 				: '',
 	);
@@ -93,9 +103,10 @@
 	class="border-t border-amber-400/40 bg-amber-400/10 px-3 py-2.5"
 >
 	<div class="mb-1.5 text-xs text-amber-300" aria-live="polite">
-		{$isReadOnly
-			? 'This session is read-only here, so this cannot be sent.'
-			: 'Send this to the agent as your message?'}
+		{never ||
+			(elsewhere
+				? 'Send this to its session as your message? It opens that session.'
+				: 'Send this to the agent as your message?')}
 	</div>
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -- it scrolls -->
 	<div
@@ -112,7 +123,7 @@
 		</div>
 	{/if}
 	<div class="mt-2 flex items-center gap-1">
-		{#if !$isReadOnly}
+		{#if !never}
 			<button
 				bind:this={button}
 				type="button"
@@ -126,7 +137,7 @@
 			class="h-11 shrink-0 px-4 text-brand-text-muted hover:text-brand-text"
 			onclick={ondiscard}>Discard</button
 		>
-		{#if why && !$isReadOnly}
+		{#if why && !never}
 			<span class="min-w-0 flex-1 text-xs text-brand-text-muted">{why}</span>
 		{/if}
 	</div>

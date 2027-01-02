@@ -15,6 +15,7 @@
 	import SidebarTab from '$lib/components/SidebarTab.svelte';
 	import StateDot from '$lib/components/StateDot.svelte';
 	import ChatSessionMenu from '$lib/components/ChatSessionMenu.svelte';
+	import WidgetPins from '$lib/components/WidgetPins.svelte';
 	import NotificationToasts from '$lib/components/NotificationToasts.svelte';
 	import UpdateToast from '$lib/components/UpdateToast.svelte';
 	import {
@@ -110,6 +111,7 @@
 		dismissWaiting,
 		dismissYourTurn,
 		setYourTurnLater,
+		widgetsEnabledStore,
 	} from '$lib/session-store';
 	import {canDismissWaiting} from '$lib/core/live-sessions';
 	import {onMount, tick} from 'svelte';
@@ -119,6 +121,7 @@
 	import {
 		decideHashJoin,
 		isSearchActive,
+		isSessionPendingOpen,
 		webSearchShortcutShown,
 	} from '$lib/core/view-mode';
 	import {
@@ -806,6 +809,10 @@
 		};
 	});
 	let searchActive = $derived(isSearchActive(viewInputs));
+	/** The start screen, also while the connection is lost for a moment. */
+	let atHome = $derived(
+		!viewInputs.hasSession && !isSessionPendingOpen(viewInputs) && !isCreating,
+	);
 
 	// The top bar's 🔍: also while a session is still loading (see the helper).
 	let showWebSearchShortcut = $derived(webSearchShortcutShown(viewInputs));
@@ -1713,6 +1720,13 @@
 			>
 				Read-only: this session cannot be driven from here
 			</div>
+		{/if}
+
+		<!-- Pinned widgets: above the chat of their session, or on the start screen. -->
+		{#if $widgetsEnabledStore && sessionInfo.sessionFile}
+			<WidgetPins scope="session" />
+		{:else if $widgetsEnabledStore && atHome}
+			<WidgetPins scope="home" />
 		{/if}
 
 		<!-- Chat area -->

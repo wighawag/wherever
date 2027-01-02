@@ -1,5 +1,6 @@
 import type { ShipmatesSnapshot } from './shipmates-service.js';
 import type { QuotaSnapshot } from './quota-service.js';
+import type { WidgetPinInfo } from './widget-pins.js';
 import { HistoryMessage, ContextUsageInfo, ToolImage, SkillCommand, ShipmatesDeliveryInfo, ThinkingInfo } from './session-types.js';
 export type { ContextUsageInfo, ToolImage, SkillCommand, ThinkingInfo } from './session-types.js';
 // Type-only, so declaring the restore frames here does not pull the registry's
@@ -418,4 +419,8 @@ export type ServerMessage =
   // Server -> every dashboard: a widget saved something (widget-state.ts). `by`
   // is the page that did, which has it already. Only while widgets are on.
   | { type: 'widget_state'; sessionFile: string; name: string; rev: number; by: string }
+  // Server -> every dashboard: the pinned widgets, on connect and after every
+  // change, without their HTML (widget-pins.ts). `error`: the file cannot be
+  // read, which is not the same as no pins. Only while widgets are on.
+  | { type: 'widget_pins'; pins: WidgetPinInfo[]; error?: string }
   | { type: 'pong'; timestamp: number };
