@@ -45,8 +45,8 @@ The `quota` block of `config.json`, read once at start (a change takes effect on
 
 A Google AI Pro subscription signed in through Antigravity in a [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI). The proxy holds the Google token, so wherever reads through its **management API**, the secret being the management key (`management.secret-key`; the API is off while that is empty, and stays loopback-only unless `allow-remote` is set):
 
-1. `GET <endpoint>/v0/management/auth-files`: the first enabled credential whose provider is `antigravity`, for its `auth_index` and `project_id`.
-2. `POST <endpoint>/v0/management/api-call`, asking the proxy to send Google's `POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` (`{"project": <project_id>}`) with that credential's token (`$TOKEN$`) and the Antigravity Hub User-Agent (`userAgent` overrides it). When the daily host's summary has no Gemini group, `cloudcode-pa.googleapis.com` is asked too and the groups are merged.
+1. `GET <endpoint>/v8/management/credentials`: the first enabled credential whose provider is `antigravity`, for its `auth_index` and `project_id`.
+2. `POST <endpoint>/v8/management/requests/api-call`, asking the proxy to send Google's `POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` (`{"project": <project_id>}`) with that credential's token (`$TOKEN$`) and the Antigravity Hub User-Agent (`userAgent` overrides it). When the daily host's summary has no Gemini group, `cloudcode-pa.googleapis.com` is asked too and the groups are merged.
 
 This is the route the proxy's own control panel uses; upstream declined a dedicated quota endpoint (router-for-me/CLIProxyAPI#3876). Each summary group (`Gemini Models`, `Claude and GPT models`) has a 5 h and a weekly bucket, read as `session:<scope>` and `weekly:<scope>`, the scope being the group name without "models" (`Gemini`, `Claude/GPT`). A bucket with a reset time but no `remainingFraction` is read as 100% used: proto3 JSON leaves out a zero. There is no paid state (`paidEnabled` absent).
 

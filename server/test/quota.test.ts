@@ -146,7 +146,7 @@ describe('readQuota', () => {
       secret: SECRET,
       fetch: async (url, init) => {
         calls.push({ url, init });
-        if (url.endsWith('/v0/management/auth-files')) {
+        if (url.endsWith('/v8/management/credentials')) {
           return new Response(
             JSON.stringify({ files: [{ provider: 'antigravity', auth_index: '7', project_id: 'proj-1' }] }),
           );
@@ -161,8 +161,8 @@ describe('readQuota', () => {
       },
     });
     expect(calls.map((c) => c.url)).toEqual([
-      'http://127.0.0.1:8317/v0/management/auth-files',
-      'http://127.0.0.1:8317/v0/management/api-call',
+      'http://127.0.0.1:8317/v8/management/credentials',
+      'http://127.0.0.1:8317/v8/management/requests/api-call',
     ]);
     expect((calls[0]!.init!.headers as Record<string, string>).authorization).toBe(`Bearer ${SECRET}`);
     const sent = JSON.parse(String(calls[1]!.init!.body));
@@ -183,7 +183,7 @@ describe('readQuota', () => {
       source: 'cliproxyapi-antigravity',
       secret: SECRET,
       fetch: async (url, init) => {
-        if (url.endsWith('/auth-files')) {
+        if (url.endsWith('/credentials')) {
           return new Response(JSON.stringify({ files: [{ provider: 'antigravity', auth_index: '1', project_id: 'p' }] }));
         }
         const target = JSON.parse(String(init!.body)).url as string;
@@ -210,7 +210,7 @@ describe('readQuota', () => {
       source: 'cliproxyapi-antigravity',
       secret: SECRET,
       fetch: async (url, init) => {
-        if (url.endsWith('/auth-files')) {
+        if (url.endsWith('/credentials')) {
           return new Response(JSON.stringify({ files: [{ provider: 'antigravity', auth_index: '1', project_id: 'p' }] }));
         }
         if (!(JSON.parse(String(init!.body)).url as string).includes('daily-')) {
@@ -235,7 +235,7 @@ describe('readQuota', () => {
       secret: SECRET,
       timeoutMs: 5,
       fetch: async (url) => {
-        if (url.endsWith('/auth-files')) {
+        if (url.endsWith('/credentials')) {
           return new Response(JSON.stringify({ files: [{ provider: 'antigravity', auth_index: '1', project_id: 'p' }] }));
         }
         throw Object.assign(new Error(`slow ${SECRET}`), { name: 'TimeoutError' });
@@ -246,7 +246,7 @@ describe('readQuota', () => {
 
   it('reports a missing project, a Google failure and a refused management key', async () => {
     const files = (f: unknown) => async (url: string) =>
-      url.endsWith('/auth-files')
+      url.endsWith('/credentials')
         ? new Response(JSON.stringify({ files: [f] }))
         : new Response(JSON.stringify({ status_code: 403, body: SECRET }));
     expect(
@@ -265,7 +265,7 @@ describe('readQuota', () => {
         secret: SECRET,
         fetch: async () => new Response('', { status: 404 }),
       }),
-    ).toEqual({ ok: false, error: 'auth-files: HTTP 404' });
+    ).toEqual({ ok: false, error: 'credentials: HTTP 404' });
   });
 
   it('reports an HTTP failure without the body', async () => {

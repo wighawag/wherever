@@ -12,13 +12,14 @@
  *   `remaining_percent`, converted here to used percent.
  * - `cliproxyapi-antigravity`: a Google AI Pro subscription signed in through
  *   Antigravity in a local CLIProxyAPI. Through its management API (the
- *   management key as a Bearer token): `GET /v0/management/auth-files` finds
+ *   management key as a Bearer token): `GET /v8/management/credentials` finds
  *   the Antigravity credential and its project, then `POST
- *   /v0/management/api-call` has the proxy send Google's
+ *   /v8/management/requests/api-call` has the proxy send Google's
  *   `v1internal:retrieveUserQuotaSummary` with that credential's token (the
  *   proxy holds and refreshes it; wherever never sees it). The route the
  *   proxy's own control panel uses; upstream declined a dedicated endpoint
  *   (router-for-me/CLIProxyAPI#3876).
+ *   Needs CLIProxyAPI 8.x: 8.2.0 removed the older `/v0/management` routes.
  *
  * The parsers are pure (unit-tested). `readQuota` never throws and never puts
  * the secret, or a response body, in what it returns: a failure is a short
@@ -252,7 +253,7 @@ export function parseAntigravityQuotaSummary(body: unknown): QuotaWindowReading[
   return [...out.values()];
 }
 
-/** The first enabled Antigravity credential of a `GET /v0/management/auth-files` answer. */
+/** The first enabled Antigravity credential of a `GET /v8/management/credentials` answer. */
 export function pickAntigravityCredential(body: unknown): { authIndex: string; projectId: string | undefined } | undefined {
   const files = isObj(body) && Array.isArray(body.files) ? body.files.filter(isObj) : [];
   for (const f of files) {
@@ -309,12 +310,12 @@ async function readAntigravity(
   timeoutMs: number,
 ): Promise<QuotaParsed> {
   const headers = { authorization: `Bearer ${input.secret}`, accept: 'application/json', 'user-agent': 'wherever' };
-  const files = await fetchJson(doFetch, `${base}/v0/management/auth-files`, {
+  const files = await fetchJson(doFetch, `${base}/v8/management/credentials`, {
     method: 'GET',
     headers,
     signal: AbortSignal.timeout(timeoutMs),
   }).catch((e: unknown) => {
-    throw e instanceof ReadError ? new ReadError(`auth-files: ${e.message}`) : e;
+    throw e instanceof ReadError ? new ReadError(`credentials: ${e.message}`) : e;
   });
   const cred = pickAntigravityCredential(files);
   if (!cred) throw new ReadError('no enabled Antigravity credential in the proxy');
@@ -325,7 +326,7 @@ async function readAntigravity(
   for (const url of ANTIGRAVITY_QUOTA_URLS) {
     let call: Obj;
     try {
-      call = (await fetchJson(doFetch, `${base}/v0/management/api-call`, {
+      call = (await fetchJson(doFetch, `${base}/v8/management/requests/api-call`, {
         method: 'POST',
         headers: { ...headers, 'content-type': 'application/json' },
         body: JSON.stringify({
