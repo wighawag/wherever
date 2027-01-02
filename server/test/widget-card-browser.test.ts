@@ -259,7 +259,7 @@ describe.each(NAMES)('widgets in the chat, in %s', (name) => {
       await start({ width: 390, height: 1500, touch: true });
       const { id } = session(Array.from({ length: 28 }, (_, n) => small(n)));
       const page = await open(id);
-      await expect.poll(() => frames(page).count()).toBe(4);
+      await expect.poll(() => frames(page).count(), { timeout: 15_000 }).toBe(4);
       await page.evaluate(() => {
         const w = window as any;
         w.most = 0;

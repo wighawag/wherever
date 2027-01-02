@@ -3,14 +3,29 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './harness.js';
 import { composeServerAgentParts } from '../src/session-pool.js';
-import { MAX_WIDGET_BYTES, createShowWidgetTool } from '../src/show-widget-tool.js';
+import { MAX_WIDGET_BYTES, WILL_NOT_WORK, createShowWidgetTool } from '../src/show-widget-tool.js';
+import { WILL_NOT_WORK as THEIRS, ShowWidgetTwin } from '../../extension/src/show-widget-twin.ts';
 
-const tool = createShowWidgetTool() as any;
-const call = async (params: unknown): Promise<string> => (await tool.execute('id', params)).content[0].text;
+const ours = createShowWidgetTool() as any;
+const twins = new ShowWidgetTwin(async () => ({ ok: true, result: { enabled: true } }), () => {}).tool() as any;
 
-describe('show_widget', () => {
+// The terminal's copy is a package of its own and cannot import ours.
+it('is the same tool in a terminal, where it waits for the server to say yes', () => {
+  const { execute: _, ...a } = ours;
+  const { execute: __, defaultActive, ...b } = twins;
+  expect(b).toEqual(a);
+  expect(defaultActive).toBe(false);
+  expect(THEIRS.map(String)).toEqual(WILL_NOT_WORK.map(String));
+});
+
+describe.each([
+  ['a server session', ours, 'is in the chat.'],
+  ['a terminal', twins, 'is in the chat of this session in the wherever web app; the terminal shows only the call.'],
+])('show_widget in %s', (_, tool, where) => {
+  const call = async (params: unknown): Promise<string> => (await tool.execute('id', params)).content[0].text;
+
   it('accepts a widget, up to the limit in bytes', async () => {
-    expect(await call({ name: ' Chart ', html: '<p>x</p>' })).toBe('The widget "Chart" is in the chat.');
+    expect(await call({ name: ' Chart ', html: '<p>x</p>' })).toBe(`The widget "Chart" ${where}`);
     expect(await call({ name: 'x', html: 'é'.repeat(MAX_WIDGET_BYTES / 2) })).toContain('in the chat');
   });
 
@@ -44,7 +59,7 @@ describe('show_widget', () => {
 
   it('says nothing about a page that is fine', async () => {
     const html = '<style>a{}</style><img src="data:image/png;base64,AA"><svg></svg><script>const linked=1;prefetch(2);dialog.confirm();function prompt(){}</script><a href="#top">up</a><a href="javascript:void(0)" onclick="next()">next</a>';
-    expect(await call({ name: 'x', html })).toBe('The widget "x" is in the chat.');
+    expect(await call({ name: 'x', html })).toBe(`The widget "x" ${where}`);
   });
 });
 

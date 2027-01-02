@@ -336,19 +336,22 @@ export type ActiveToolsApi = Pick<ExtensionAPI, "getActiveTools" | "setActiveToo
  * unbound or stale pi API is ignored). Returns whether it changed the set.
  */
 export function syncTwinActivation(pi: Partial<ActiveToolsApi>, info: AssistantInfo): boolean {
+  return setToolsActive(pi, ASSISTANT_TOOL_TWIN_NAMES, info.state === "configured");
+}
+
+/** Put `names` in the active tools, or take them out (see syncTwinActivation). */
+export function setToolsActive(pi: Partial<ActiveToolsApi>, names: readonly string[], want: boolean): boolean {
   if (typeof pi.getActiveTools !== "function" || typeof pi.setActiveTools !== "function") return false;
   try {
     const current = pi.getActiveTools();
-    const want = info.state === "configured";
-    const twins = new Set(ASSISTANT_TOOL_TWIN_NAMES);
     if (want) {
-      const missing = ASSISTANT_TOOL_TWIN_NAMES.filter((n) => !current.includes(n));
+      const missing = names.filter((n) => !current.includes(n));
       if (missing.length === 0) return false;
       pi.setActiveTools([...current, ...missing]);
       return true;
     }
-    if (!current.some((n) => twins.has(n))) return false;
-    pi.setActiveTools(current.filter((n) => !twins.has(n)));
+    if (!current.some((n) => names.includes(n))) return false;
+    pi.setActiveTools(current.filter((n) => !names.includes(n)));
     return true;
   } catch {
     return false;

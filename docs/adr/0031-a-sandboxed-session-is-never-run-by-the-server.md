@@ -14,7 +14,7 @@ The guard is in `SessionPool.buildServerAgent`, the only place a server agent is
 - A sandboxed session's cwd is only a label. Opening one never reports the folder as missing, and it is never a party to a folder conflict nor the assistant's session.
 - What would act on this machine in its name is refused: fork, upload, download, `cli_request` operations, and the `!sudo` password prompt (the command goes to the runner as is).
 - An offline session is read-only. The server re-attaches its viewers when the runner registers again. Renaming waits for the runner too, since it may hold the transcript in memory.
-- With `sandboxDir` unset and no runner, nothing changes except one small read of the transcript's start, to look for the marker, whenever a session is opened, forked, connected by a terminal, uploaded to or downloaded from.
+- With `sandboxDir` unset and no runner, nothing changes except one small read of the transcript's start, to look for the marker, whenever a session is opened, forked, connected by a terminal (and at each request of that terminal), uploaded to or downloaded from.
 - A marked transcript outside `sandboxDir` is protected all the same, but the list shows no badge for it while its runner is away, and it is not found by id, so a download naming its id is judged like any unknown session's: by the general download folders.
 
 ## Considered Options

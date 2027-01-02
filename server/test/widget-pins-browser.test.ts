@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -63,6 +64,32 @@ function session(widgets: Array<{ name: string; html: string }>): { id: string; 
   return { id, file };
 }
 
+/** A real pi in a terminal, with our extension in it, that the server hears of by
+ * that extension only. It is told what to do as its user would type it. */
+function terminal(file: string) {
+  configure({ widgets: { enabled: true }, remote: { host: '127.0.0.1', port: harness.port, insecure: true } });
+  const cli = path.join(root, 'server/node_modules/@earendil-works/pi-coding-agent/dist/cli.js');
+  const pi: ChildProcess = spawn(process.execPath, [cli, '--mode', 'rpc', '--session', file, '--extension', path.join(root, 'extension/src/index.ts')], {
+    cwd: harness.workspace,
+    env: { ...process.env, PI_CODING_AGENT_DIR: harness.agentDir, WHEREVER_CONFIG_DIR: path.join(path.dirname(harness.agentDir), 'wherever-config') },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let output = '';
+  for (const out of [pi.stdout!, pi.stderr!]) out.on('data', (d) => (output += d));
+  terminals.push(pi);
+  const turns = () => output.split('"type":"agent_settled"').length;
+  return {
+    output: () => output,
+    /** And wait for the end of the turn. */
+    async type(message: string) {
+      const before = turns();
+      pi.stdin!.write(`${JSON.stringify({ type: 'prompt', message })}\n`);
+      await expect.poll(turns, { timeout: 15_000 }).toBeGreaterThan(before);
+    },
+  };
+}
+const terminals: ChildProcess[] = [];
+
 const button = (at: Page | Locator, name: string | RegExp) => at.getByRole('button', { name, ...(typeof name === 'string' ? { exact: true } : {}) });
 const above = (page: Page) => page.locator('[data-widget-pins="session"]');
 const home = (page: Page) => page.locator('[data-widget-pins="home"]');
@@ -80,6 +107,17 @@ const focus = (field: Locator) =>
     await field.click();
     return field.evaluate((e) => document.activeElement === e);
   }, { timeout: 15_000 }).toBe(true);
+/** A widget grows to its height just after it starts, and the chat scrolls with it:
+ * a tap meant for a button of its card would land beside it. */
+const still = async (page: Page) => {
+  const card = page.locator('[data-widget-card="running"]');
+  const place = async () => JSON.stringify(await card.boundingBox());
+  await expect.poll(async () => {
+    const before = await place();
+    await sleep(500);
+    return before !== 'null' && before === (await place());
+  }, { timeout: 20_000 }).toBe(true);
+};
 async function reachable(page: Page, at: Locator, screen: { width: number; height: number }) {
   for (const b of await at.getByRole('button').all()) {
     const box = (await b.boundingBox())!;
@@ -118,6 +156,7 @@ describe.each(NAMES)('pinned widgets, in %s', (name) => {
       harness.setNext({ kind: 'reply', text: 'fine' });
     });
     afterEach(() => {
+      for (const t of terminals.splice(0)) t.kill();
       for (const { dir, context } of open.splice(0)) {
         killBrowser(dir);
         void context.close().catch(() => {});
@@ -243,6 +282,7 @@ describe.each(NAMES)('pinned widgets, in %s', (name) => {
       const { id, file } = session([{ name: 'Numbers', html: `<button id=b onclick="pi.state.n = (pi.state.n || 0) + 1; pi.save(); b.textContent = pi.state.n">0</button>${script('if (pi.state.n) b.textContent = pi.state.n')}<div style="height:900px">high</div><p>the end</p>` }]);
       const { page, go, tap } = await device(screen);
       await go(id);
+      await still(page);
       await tap(button(page, 'Pin'));
       await tap(button(page, 'To home'));
       await expect.poll(() => button(page, 'Pin').getAttribute('title')).toBe('Pinned to home');
@@ -308,6 +348,7 @@ describe.each(NAMES)('pinned widgets, in %s', (name) => {
       await phone.go(id);
       await desktop.go();
       expect(await home(desktop.page).count()).toBe(0);
+      await still(phone.page);
       await button(phone.page, 'Pin').tap();
       await button(phone.page, 'To home').tap();
       await button(home(desktop.page), 'Open List').click();
@@ -335,6 +376,47 @@ describe.each(NAMES)('pinned widgets, in %s', (name) => {
       await button(above(desktop.page), 'Unpin').click();
       await expect.poll(() => above(phone.page).count()).toBe(0);
       expect(await saved(file, 'List')).toEqual({ milk: true, bread: true });
+    });
+
+    it('shows, pins and answers a widget of a terminal', async () => {
+      const { id, file } = session([]);
+      const pi = terminal(file);
+      await harness.waitForActive(file);
+      const { page, go } = await device();
+      await go(id);
+      const show = async (html: string) => {
+        // It learns a moment after it connects that widgets are on.
+        await expect.poll(async () => {
+          await pi.type('hello');
+          return JSON.stringify(harness.fake.requests().at(-1)).includes('"name":"show_widget"');
+        }, { timeout: 20_000, interval: 500 }).toBe(true);
+        harness.fake.queue({ kind: 'tool-call', toolName: 'show_widget', input: { name: 'Trip', html } });
+        await pi.type('show it');
+      };
+      const w = inside(page, 'Trip');
+      await show(`<p>version 1</p>${LIST}${ASK}`);
+      await w.getByText('version 1').waitFor();
+      await w.locator('#milk').click();
+      await expect.poll(() => saved(file, 'Trip')).toEqual({ milk: true });
+      await button(page, 'Pin').tap();
+      await button(page, 'To home').tap();
+
+      // Its next version goes to the pin, with what was done in the first.
+      await show(`<p>version 2</p>${LIST}${ASK}`);
+      await w.getByText('version 2').waitFor();
+      await expect.poll(() => w.locator('#milk').isChecked()).toBe(true);
+      await go();
+      await button(home(page), 'Open Trip').tap();
+      await w.getByText('version 2').waitFor();
+
+      // What the user sends from it is a message in the terminal.
+      await w.getByRole('button', { name: 'Done' }).tap();
+      const send = button(offer(page), 'Send');
+      await expect.poll(() => send.isEnabled(), { timeout: 5000 }).toBe(true);
+      await send.tap();
+      await expect.poll(() => heard().at(-1), { timeout: 20_000 }).toContain('town: Oslo');
+      await expect.poll(pi.output).toContain('<widget-send widget=');
+      expect(pi.output()).toContain('The widget \\"Trip\\" is in the chat of this session');
     });
 
     it('sends from the start screen into its session, once and as shown', async () => {

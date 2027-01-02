@@ -9,7 +9,7 @@
  * a later op stamps (`assistant_notify`, `assistant_schedule_add`, ...) is
  * server-side truth. A connection that never registered is refused.
  *
- * Ops: `assistant_info`, and the five ops behind the extension's `assistant_*`
+ * Ops: `assistant_info`, `widgets_info` (may this terminal show widgets), and the five ops behind the extension's `assistant_*`
  * tool twins (`cli-assistant-tool-twins`): `schedule_add`, `schedule_list`,
  * `schedule_remove`, `set_timezone`, `notify`. Those run the SAME op code as the
  * server's own tools (`assistantCliOps` in assistant-tools.ts) and answer
@@ -90,6 +90,8 @@ export class CliRequestRouter {
 export interface CliRequestRouterDeps {
   /** The current assistant info (read on every request, so it is never stale). */
   assistantInfo: () => AssistantInfo;
+  /** Whether widgets are on here, for the terminal's `show_widget` (extension/src/show-widget-twin.ts). */
+  widgetsEnabled?: () => boolean;
   /**
    * The same hooks the pool gives server sessions (undefined while
    * `assistantFolder` is unset), read on every request. The tool-twin ops answer
@@ -108,6 +110,8 @@ export interface CliRequestRouterDeps {
 export function createCliRequestRouter(deps: CliRequestRouterDeps): CliRequestRouter {
   const router = new CliRequestRouter();
   router.register('assistant_info', () => deps.assistantInfo());
+  // A sandboxed session never gets here: index.ts refuses all its requests.
+  router.register('widgets_info', () => ({ enabled: deps.widgetsEnabled?.() === true }));
   for (const op of ASSISTANT_TWIN_OP_NAMES) {
     router.register(op, async (args, caller) => {
       if (!caller.cwd) {

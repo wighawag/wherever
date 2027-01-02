@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -293,6 +294,26 @@ describe('sandboxed sessions (real server)', () => {
     run.send({ type: 'cli_request', id: 'r1', op: 'schedule_add', args: { name: 'x', command: 'touch x', at: 'now' } });
     // By the sandbox rule itself, not because no assistant is configured here.
     expect(await run.waitForType('cli_response')).toMatchObject({ id: 'r1', ok: false, error: expect.stringMatching(/sandboxed/) });
+    // Nor widgets, asked right behind the register as the extension does, while the
+    // session is not in the pool yet: reading a pipe lasts until somebody writes.
+    if (process.platform === 'win32') return;
+    const { file: slow } = transcript(w.boxes, w.cwd, true);
+    const text = fs.readFileSync(slow);
+    fs.rmSync(slow);
+    execFileSync('mkfifo', [slow]);
+    const early = await client(w.h);
+    early.send({ type: 'cli_register', sessionFile: slow, cwd: w.cwd, model: 'fake:fake-model', capabilities: ['sandbox', 'agent_settled'] });
+    early.send({ type: 'cli_request', id: 'r2', op: 'widgets_info' });
+    const answer = await early.waitForType('cli_response');
+    // Let it go on, with the real file in place.
+    fs.renameSync(slow, `${slow}.pipe`);
+    fs.writeFileSync(slow, text);
+    try {
+      const pipe = fs.openSync(`${slow}.pipe`, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK);
+      fs.writeSync(pipe, text);
+      fs.closeSync(pipe);
+    } catch {} // nobody reads it: the server opened the real file
+    expect(answer).toMatchObject({ id: 'r2', ok: false, error: expect.stringMatching(/sandboxed/) });
   }, 60_000);
 
   it('shares a folder with an ordinary session without a conflict, either way round', async () => {

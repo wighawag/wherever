@@ -34,8 +34,10 @@ import {
   appendTimezoneLine,
   cliTimezoneLine,
   createAssistantToolTwins,
+  setToolsActive,
   syncTwinActivation,
 } from "./assistant-tool-twins.js";
+import { SHOW_WIDGET, ShowWidgetTwin } from "./show-widget-twin.js";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -502,6 +504,14 @@ export default async function (pi: ExtensionAPI) {
     syncTwinActivation(pi, info);
   });
 
+  // `show_widget` (./show-widget-twin.ts): inactive too, until the server says
+  // that widgets are on.
+  const showWidget = new ShowWidgetTwin(
+    (op, args) => requests.request(op, args),
+    (on) => void setToolsActive(pi, [SHOW_WIDGET], on),
+  );
+  pi.registerTool(showWidget.tool());
+
   function updateCliWidget(status: 'disconnected' | 'connecting' | 'connected') {
     if (!ctxVal) return;
 
@@ -793,13 +803,17 @@ export default async function (pi: ExtensionAPI) {
     }
   }
 
+  /** Ours no more before it closes: its "disconnected" is not news of the server. */
+  function dropClient() {
+    const old = client;
+    client = null;
+    try {
+      old?.disconnect(true);
+    } catch (err) {}
+  }
+
   function connect() {
-    if (client) {
-      try {
-        client.disconnect(true);
-      } catch (err) {}
-      client = null;
-    }
+    dropClient();
     // Whatever was pending on the old socket can never be answered.
     requests.failAll();
     shipmatesHost.disconnected();
@@ -827,21 +841,25 @@ export default async function (pi: ExtensionAPI) {
         ? false
         : pi.getFlag("remote-secure") !== false;
 
-    client = new WhereverClient({
+    const self = new WhereverClient({
       host,
       port,
       token,
       secure: isSecure,
       WebSocketCtor: WebSocket
     });
+    client = self;
 
+    let tried = false;
     client.stateStore.subscribe((s) => {
       if (s.connected) {
         updateCliWidget('connected');
       } else if (s.connecting) {
+        tried = true;
         updateCliWidget('connecting');
       } else {
         updateCliWidget('disconnected');
+        if (tried && client === self) showWidget.unreachable();
       }
     });
 
@@ -1138,6 +1156,7 @@ export default async function (pi: ExtensionAPI) {
         // server is cached as "unsupported" after the (unref'd) timeout.
         void assistantInfo.refresh(requests);
         void shipmatesHost.connected();
+        void showWidget.connected();
         // Push the current context-window usage right after registering. Usage
         // is otherwise only forwarded on agent_end / model_select, so an idle
         // CLI session (no new turn since the bridge connected) would leave the
@@ -1186,16 +1205,21 @@ export default async function (pi: ExtensionAPI) {
       // Also when the cache was already disabled (no change event): a resumed
       // session's recorded loadout may carry twins from an earlier run.
       syncTwinActivation(pi, assistantInfo.get());
+      showWidget.unreachable();
       return;
     }
     // Match the twins to what is cached NOW (a fresh process: not configured
     // yet, so a loadout restored from the transcript loses them until the
     // server says configured; a session switch: the last server answer).
     syncTwinActivation(pi, assistantInfo.get());
+    showWidget.sync();
 
     ctxVal = ctx;
     sessionFile = ctx.sessionManager.getSessionFile() || "";
-    if (!sessionFile) return;
+    if (!sessionFile) {
+      showWidget.unreachable();
+      return;
+    }
 
     // Decided HERE, before anything of this run is in the context, and sent on
     // the first register only (see pendingIsNew).
@@ -1252,17 +1276,18 @@ export default async function (pi: ExtensionAPI) {
     connect();
   });
 
+  // Moving in the tree brings back the tools of that place, and no session_start.
+  pi.on("session_tree", async () => {
+    syncTwinActivation(pi, assistantInfo.get());
+    showWidget.sync();
+  });
+
   pi.on("session_shutdown", async () => {
     const oldCtx = ctxVal;
     ctxVal = null;
     sessionFile = null;
 
-    if (client) {
-      try {
-        client.disconnect(true);
-      } catch (err) {}
-      client = null;
-    }
+    dropClient();
     requests.failAll();
     shipmatesHost.disconnected();
 
@@ -1317,6 +1342,9 @@ export default async function (pi: ExtensionAPI) {
   });
 
   pi.on("message_update", async (event: any) => {
+    // Nobody over there reads a tool call while it is being written, and each of
+    // these carries all of it so far, twice: 200 MB for a widget of 30 KB.
+    if (event.assistantMessageEvent?.type === "toolcall_delta") return;
     sendCliEvent({
       type: "message_update",
       message: event.message,
@@ -1361,6 +1389,7 @@ export default async function (pi: ExtensionAPI) {
   pi.on("tool_execution_start", async (event: any) => {
     sendCliEvent({
       type: "tool_execution_start",
+      toolCallId: event.toolCallId,
       toolName: event.toolName,
       args: event.args,
     });
@@ -1369,6 +1398,7 @@ export default async function (pi: ExtensionAPI) {
   pi.on("tool_execution_end", async (event: any) => {
     sendCliEvent({
       type: "tool_execution_end",
+      toolCallId: event.toolCallId,
       toolName: event.toolName,
       result: event.result,
       isError: event.isError,
