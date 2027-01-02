@@ -5,7 +5,7 @@ export const MAX_WIDGET_BYTES = 300 * 1024;
 const MAX_NAME = 80;
 
 /** Things agents write by habit that the lock takes out or the CSP refuses. */
-const WILL_NOT_WORK: Array<[RegExp, string]> = [
+export const WILL_NOT_WORK: Array<[RegExp, string]> = [
   [/<script\b[^>]*\ssrc\s*=/i, '<script src> does not load: put the code in the page.'],
   [/<link[\s/>]/i, '<link> is removed: use <style>.'],
   [/<(?:iframe|object|embed)[\s/>]/i, '<iframe>, <object> and <embed> are removed.'],
@@ -23,6 +23,8 @@ const WILL_NOT_WORK: Array<[RegExp, string]> = [
  * registered only while `widgets.enabled` is true. Like `say` it only checks its
  * arguments: the web app finds the HTML in the tool CALL and runs it in a locked
  * frame. `name` is the widget's identity, so the same name again is a new version.
+ *
+ * KEEP IN LOCKSTEP with the terminal's twin, extension/src/show-widget-twin.ts.
  */
 export function createShowWidgetTool(): ToolDefinition {
   return {

@@ -1834,6 +1834,7 @@ async function main(): Promise<void> {
   const sessionRenamer = new SessionRenamer(sessionPool);
   const cliRequests = createCliRequestRouter({
     assistantInfo: currentAssistantInfo,
+    widgetsEnabled,
     assistantHooks: () => assistantHooks,
     shipmatesHost: () => (shipmatesEnabled ? shipmatesHost : null),
   });
@@ -5081,7 +5082,9 @@ async function handleWSMessage(
       const tracked = client.isCliBridge && client.sessionId ? pool.getSession(client.sessionId) : null;
       // These operations act on this machine (schedule a job, notify with files),
       // which is what a sandboxed session must not do (ADR 0031).
-      if (tracked?.type === 'cli' && tracked.sandboxed) {
+      // Asked of the pool and not of its entry, which is not there yet for a
+      // request that comes right behind its cli_register.
+      if (client.isCliBridge && client.sessionId && pool.isSandboxedSession(client.sessionId)) {
         if (typeof msg.id === 'string') {
           sendWS(client.ws, { type: 'cli_response', id: msg.id, ok: false, error: 'Not available to a sandboxed session.' });
         }

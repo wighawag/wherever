@@ -20,6 +20,7 @@ Then start the server (`wherever start`, or the service) and run `pi` as usual: 
 - `/remote-reconnect`: reconnect to the server by hand.
 - `/remote-beep [on|off]`: play a sound when the agent is done and waiting for you (per session).
 - The `attach_file` tool (the agent hands you a file to download on a remote device) and the `say` tool (a short spoken reply for the dashboard's conversation mode).
+- The `show_widget` tool (an interactive page in the dashboard's chat), only while the server it is connected to has `widgets.enabled: true` in its config.
 
 ## Connecting to the server
 

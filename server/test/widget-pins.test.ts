@@ -122,6 +122,24 @@ describe('widget pins', () => {
     expect((await html(file, 'List')).body.html).toBe('three');
   }, 60_000);
 
+  it('follows a terminal, telling its calls apart by their id', async () => {
+    const file = session([{ name: 'A', html: 'a1' }, { name: 'B', html: 'b1' }]);
+    await pin(file, 'A', 'home');
+    await pin(file, 'B', 'session');
+    const { ws } = await dashboard();
+    const send = (msg: object) => ws.send(JSON.stringify({ sessionFile: file, ...msg }));
+    const event = (type: string, toolCallId: string, rest: object) =>
+      send({ type: 'cli_event', event: { type: `tool_execution_${type}`, toolCallId, toolName: 'show_widget', ...rest } });
+    send({ type: 'cli_register', cwd: harness.workspace, model: 'fake:fake-model', capabilities: ['cli_request'] });
+    await harness.waitForActive(file);
+    event('start', '1', { args: { name: 'A', html: 'a2' } });
+    event('start', '2', { args: { name: 'B', html: 'b2' } });
+    event('end', '2', { result: 'no', isError: true });
+    event('end', '1', { result: 'ok', isError: false });
+    await expect.poll(async () => (await html(file, 'A')).body.html).toBe('a2');
+    expect((await html(file, 'B')).body.html).toBe('b1');
+  });
+
   it('keeps a home pin and what it saves when its session is deleted, until it is unpinned', async () => {
     const file = session([{ name: 'Home', html: 'h' }, { name: 'Above', html: 's' }, { name: 'Free', html: 'f' }]);
     const d = await dashboard();

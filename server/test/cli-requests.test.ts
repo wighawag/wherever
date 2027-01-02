@@ -28,6 +28,14 @@ describe('CLI request router', () => {
     expect(res).toEqual({ type: 'cli_response', id: 'r2', ok: true, result: { assistantFolder: null } });
   });
 
+  it('widgets_info says whether widgets are on at this moment', async () => {
+    let on: boolean | undefined;
+    const router = createCliRequestRouter({ assistantInfo: () => ({ assistantFolder: null }), widgetsEnabled: () => on as boolean });
+    for (on of [undefined, false, true]) {
+      expect(await router.handle({ type: 'cli_request', id: 'w', op: 'widgets_info' }, caller)).toMatchObject({ ok: true, result: { enabled: on === true } });
+    }
+  });
+
   it('an unknown op answers an error with its id', async () => {
     const router = createCliRequestRouter({ assistantInfo: () => ({ assistantFolder: null }) });
     const res = await router.handle({ type: 'cli_request', id: 'r3', op: 'no_such_op' }, caller);
