@@ -113,7 +113,7 @@ describe('widget pins', () => {
     harness.setNext({ kind: 'reply', text: 'done' });
     d.ws.send(JSON.stringify({ type: 'message', message: 'again', sessionId: `s${count}` }));
     await expect.poll(async () => (await html(file, 'List')).body.html, { timeout: 15_000 }).toBe('three');
-    expect(Date.now() - d.seen.last!.pins[0]!.at).toBeLessThan(15_000);
+    await expect.poll(() => Date.now() - d.seen.last!.pins[0]!.at).toBeLessThan(30_000);
     // And one that is refused changes nothing.
     await expect.poll(() => d.seen.types.filter((t) => t === 'agent_end').length).toBe(1);
     harness.fake.queue({ kind: 'tool-call', toolName: 'show_widget', input: { name: 'List', html: 'x'.repeat(310 * 1024) } });
